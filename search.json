@@ -1,0 +1,312 @@
+[
+  {
+    "objectID": "configuration.html",
+    "href": "configuration.html",
+    "title": "Configuration",
+    "section": "",
+    "text": "The workflow is configured in analyses.yml. The same file format serves a standalone run of this module and a parent project combining several modules:\nPaths are relative to the folder holding analyses.yml; paths in a sample table are relative to the table’s folder. The configuration is checked against SCHEMA in recalling_workflow.py when the workflow is defined: unknown keys, missing keys and wrong types are errors, and defaults are filled in. The configuration actually used is written to &lt;output_dir&gt;/config.yml.",
+    "crumbs": [
+      "Configuration"
+    ]
+  },
+  {
+    "objectID": "configuration.html#references",
+    "href": "configuration.html#references",
+    "title": "Configuration",
+    "section": "References",
+    "text": "References\nreferences maps names (letters, digits, _ . -) to genomes:\n\n\n\n\n\n\n\n\nKey\nDefault\nMeaning\n\n\n\n\nfasta\nrequired\nthe FASTA (may be gzipped): a path or an https/http/ftp URL\n\n\nmd5, sha256\n\nchecksum of the FASTA file, checked\n\n\nmask\n\nBED of regions to mask with N before anything else\n\n\nmin_contig_length\n1000\nshorter contigs are dropped\n\n\nspecial_contigs\n{}\n{contig: chrX \\| chrY \\| chrM}: ploidies 2/1, 0/1, 1/1 in the draft regions table\n\n\nbatch_length\n30000000\nthe draft regions table puts contigs in batches of about this many bases",
+    "crumbs": [
+      "Configuration"
+    ]
+  },
+  {
+    "objectID": "configuration.html#analyses",
+    "href": "configuration.html#analyses",
+    "title": "Configuration",
+    "section": "Analyses",
+    "text": "Analyses\nAn analysis is a cohort of samples mapped to one reference and genotyped jointly (the panel had one per species).\n\n\n\n\n\n\n\n\nKey\nDefault\nMeaning\n\n\n\n\nname\nrequired\nlabel used in target names and output folders\n\n\nreference\nrequired\na name from references\n\n\nsamples\nrequired\nthe sample table, below\n\n\nregions\n\nthe regions table, below. Without it (or while a sample has no sex), the analysis stops after mapping, coverage and the sex check\n\n\nresources\n\ngwf options per step for this analysis\n\n\n\nand any of the settings below, for this analysis.",
+    "crumbs": [
+      "Configuration"
+    ]
+  },
+  {
+    "objectID": "configuration.html#settings",
+    "href": "configuration.html#settings",
+    "title": "Configuration",
+    "section": "Settings",
+    "text": "Settings\nModule-wide, and overridable per analysis:\n\n\n\n\n\n\n\n\nKey\nDefault\nMeaning\n\n\n\n\ngigabytes_per_shard\n4\ngzipped FASTQ per mapping job: a sample is mapped in ceil(size / this) shards (4 GB is about the panel’s 48 million reads)\n\n\nchunk_size\n2000000\nregions longer than this are genotyped in pieces of this size, one job each\n\n\nsegments_per_group\n1000\nshorter regions are genotyped together, up to this many per job\n\n\ngenomicsdb_batch_size\n50\nGenomicsDBImport --batch-size\n\n\nsex_min_length\n1000000\nthe sex check uses regions of at least this length\n\n\nkeep_intermediate\nfalse\nkeep mapping shards and genotyping chunks (otherwise emptied once used)\n\n\nscratch\n/scratch/$SLURM_JOB_ID\ntemporary folder in Slurm jobs; outside Slurm a folder under the output folder\n\n\nhaplotypecaller_args\n\nfurther HaplotypeCaller options\n\n\ngenotypegvcfs_args\n\nfurther GenotypeGVCFs options",
+    "crumbs": [
+      "Configuration"
+    ]
+  },
+  {
+    "objectID": "configuration.html#the-sample-table",
+    "href": "configuration.html#the-sample-table",
+    "title": "Configuration",
+    "section": "The sample table",
+    "text": "The sample table\nTab-separated, one line per sequencing run (a pair of gzipped FASTQs):\n\n\n\n\n\n\n\nColumn\nMeaning\n\n\n\n\nsample\nthe sample; several lines for several runs, which are concatenated\n\n\nsex\nF or M (genetic sex); may be empty until the sex check has run\n\n\nr1, r2\nthe FASTQs: paths (relative to the table) or URLs to download\n\n\nr1_md5, r2_md5\noptional md5 sums, checked\n\n\nr1_bytes, r2_bytes\nfile sizes, for the number of shards; required for URLs\n\n\n\nscripts/samples.py makes one from the panel’s supplementary table 2 (from-panel, with --column BAM_FOLDER --value &lt;species folder&gt; to pick a cohort) or from an ENA file report (from-ena; the URL is in the script). Both use https URLs and fill in md5 sums and sizes.",
+    "crumbs": [
+      "Configuration"
+    ]
+  },
+  {
+    "objectID": "configuration.html#the-regions-table",
+    "href": "configuration.html#the-regions-table",
+    "title": "Configuration",
+    "section": "The regions table",
+    "text": "The regions table\nTab-separated, the panel’s format: region chrom start end batch female_ploidy male_ploidy, one line per region (a contig or part of one; 0-based start, exclusive end). Every region of a batch with the same ploidy is called in one HaplotypeCaller job per sample; joint genotyping runs per class (batch, female ploidy, male ploidy). Start from the draft that the regions step writes and the suggestions of the sex step (see the home page).",
+    "crumbs": [
+      "Configuration"
+    ]
+  },
+  {
+    "objectID": "configuration.html#resources",
+    "href": "configuration.html#resources",
+    "title": "Configuration",
+    "section": "Resources",
+    "text": "Resources\nEvery step (reference, regions, reads, map, bam, coverage, sex, call, genotype, concat) takes gwf options (cores, memory, walltime, account, …), module-wide or per analysis; the analysis’s own win. The defaults are the panel’s (DEFAULT_RESOURCES in recalling_workflow.py). Java heaps are set from memory; cores sets the threads of bwa mem, HaplotypeCaller and GenomicsDBImport.\n    resources:\n      map: {cores: 4, memory: 24g}\n    analyses:\n      - name: big\n        ...\n        resources:\n          genotype: {memory: 64g}",
+    "crumbs": [
+      "Configuration"
+    ]
+  },
+  {
+    "objectID": "configuration.html#other-keys-of-a-module-section",
+    "href": "configuration.html#other-keys-of-a-module-section",
+    "title": "Configuration",
+    "section": "Other keys of a module section",
+    "text": "Other keys of a module section\n\n\n\n\n\n\n\nKey\nMeaning\n\n\n\n\npath\nfolder of the module\n\n\noutput_dir\nfolder for all of the module’s output, default steps/&lt;key&gt;\n\n\nrun_prefix\nreplaces the command that runs tools in the module’s pixi tool environment, e.g. \"\" to use the programs on PATH (not reproducible)",
+    "crumbs": [
+      "Configuration"
+    ]
+  },
+  {
+    "objectID": "reproducibility.html",
+    "href": "reproducibility.html",
+    "title": "Reproducibility",
+    "section": "",
+    "text": "A result is reproducible when the commit of the project that produced it determines everything that went into it. The module template makes that so by keeping each of these fixed and recorded:",
+    "crumbs": [
+      "Reproducibility"
+    ]
+  },
+  {
+    "objectID": "reproducibility.html#uncommitted-changes",
+    "href": "reproducibility.html#uncommitted-changes",
+    "title": "Reproducibility",
+    "section": "Uncommitted changes",
+    "text": "Uncommitted changes\nDefining the workflow (any gwf command) fails when the module or the project has uncommitted changes, including untracked files that are not ignored. Set GWF_ALLOW_DIRTY=1 while developing; provenance.json then records the changes. Outputs (steps/), gwf’s state (.gwf/) and pixi’s environments (.pixi/) must be ignored by .gitignore. Changes to .gwfconf.json are not counted: it holds gwf’s runtime settings.",
+    "crumbs": [
+      "Reproducibility"
+    ]
+  },
+  {
+    "objectID": "reproducibility.html#when-targets-rerun",
+    "href": "reproducibility.html#when-targets-rerun",
+    "title": "Reproducibility",
+    "section": "When targets rerun",
+    "text": "When targets rerun\ngwf reruns a target when an input is newer than an output, and, with spec hashes on (use_spec_hashes in .gwfconf.json), when its spec text changes. The module makes everything that matters part of the spec:\n\nparameters are on the command line in the spec;\nevery spec starts with comments holding the sha256 of the module’s pixi.lock and of the scripts and configuration files it reads (m.stamp(...)), so changing a script reruns the targets that use it, and changing the environment reruns everything that runs in it;\nspecs hold no absolute paths: paths are relative to the workflow’s folder, and pixi is found when the job runs. Moving or cloning the project elsewhere therefore reruns nothing. pixi environments cannot move with it: after moving a project, delete its .pixi/ folders (find . -name .pixi -type d -prune -exec rm -rf {} +) and run pixi install --frozen and pixi run install-envs, which recreate the same environments.",
+    "crumbs": [
+      "Reproducibility"
+    ]
+  },
+  {
+    "objectID": "reproducibility.html#software",
+    "href": "reproducibility.html#software",
+    "title": "Reproducibility",
+    "section": "Software",
+    "text": "Software\nThe tool environment holds the analysis software; the default environment holds only what defining the workflow needs. Software that is not on conda-forge or bioconda goes into the munch-group conda channel, rather than being run from a path on the cluster.\nInstall the tool environments before submitting jobs (pixi run install-envs), so that jobs do not all install them at once.",
+    "crumbs": [
+      "Reproducibility"
+    ]
+  },
+  {
+    "objectID": "reproducibility.html#data",
+    "href": "reproducibility.html#data",
+    "title": "Reproducibility",
+    "section": "Data",
+    "text": "Data\nDownload external data in a target that checks the file against a known sha256, from a versioned source (a Zenodo DOI, a release of a database), over https:\ndef download(m, url, sha256, output):\n    spec = f\"\"\"\nset -euo pipefail\ncurl -fsSL -o {output}.tmp {url}\necho \"{sha256}  {output}.tmp\" | sha256sum -c -\nmv {output}.tmp {output}\n\"\"\"\n    return AnonymousTarget(inputs=[], outputs=[output], spec=spec,\n                           working_dir=m.workdir)",
+    "crumbs": [
+      "Reproducibility"
+    ]
+  },
+  {
+    "objectID": "reproducibility.html#releasing",
+    "href": "reproducibility.html#releasing",
+    "title": "Reproducibility",
+    "section": "Releasing",
+    "text": "Releasing\nTag module releases with semantic versions (v1.2.0). When a paper or report is finished, tag the parent project and archive it (e.g. on Zenodo, with its submodules); the tag then pins every module, lock file and configuration.",
+    "crumbs": [
+      "Reproducibility"
+    ]
+  },
+  {
+    "objectID": "developing.html",
+    "href": "developing.html",
+    "title": "Developing the module",
+    "section": "",
+    "text": "File\nRole\nOwner\n\n\n\n\nrecalling_workflow.py\nSCHEMA and build(): the module’s targets\nyou\n\n\nscripts/\nthe programs the targets run, in the tool environment\nyou\n\n\nanalyses.yml\nthe standalone workflow’s configuration\nyou\n\n\npixi.toml, pixi.lock\nenvironments: default (workflow definition, tests), tool, docs\nyou, on the template’s base\n\n\ntest/\nunit tests\nyou\n\n\ndata/\nsmall example data, so that CI can run the whole workflow\nyou\n\n\ndocs/\nthis site\nyou\n\n\nworkflow.py, _gwfmodule.py, tools/smoke-run.sh\nthe standalone entry point and shared helpers\ntemplate\n\n\n.github/workflows/\nCI, docs, template updates\ntemplate\n\n\n\nFiles owned by the template are replaced by template updates: change them in munch-group-tool instead.",
+    "crumbs": [
+      "Developing the module"
+    ]
+  },
+  {
+    "objectID": "developing.html#layout",
+    "href": "developing.html#layout",
+    "title": "Developing the module",
+    "section": "",
+    "text": "File\nRole\nOwner\n\n\n\n\nrecalling_workflow.py\nSCHEMA and build(): the module’s targets\nyou\n\n\nscripts/\nthe programs the targets run, in the tool environment\nyou\n\n\nanalyses.yml\nthe standalone workflow’s configuration\nyou\n\n\npixi.toml, pixi.lock\nenvironments: default (workflow definition, tests), tool, docs\nyou, on the template’s base\n\n\ntest/\nunit tests\nyou\n\n\ndata/\nsmall example data, so that CI can run the whole workflow\nyou\n\n\ndocs/\nthis site\nyou\n\n\nworkflow.py, _gwfmodule.py, tools/smoke-run.sh\nthe standalone entry point and shared helpers\ntemplate\n\n\n.github/workflows/\nCI, docs, template updates\ntemplate\n\n\n\nFiles owned by the template are replaced by template updates: change them in munch-group-tool instead.",
+    "crumbs": [
+      "Developing the module"
+    ]
+  },
+  {
+    "objectID": "developing.html#rules-for-recalling_workflow.py",
+    "href": "developing.html#rules-for-recalling_workflow.py",
+    "title": "Developing the module",
+    "section": "Rules for recalling_workflow.py",
+    "text": "Rules for recalling_workflow.py\n\nImport only the standard library, PyYAML and gwf: the file runs in the parent project’s Python. The analysis software belongs in the tool environment, and runs through m.run in specs.\nNo work at import time, no global state, no mutable default arguments.\nDescribe every configuration key in SCHEMA, with defaults where they make sense, and keep the Configuration page in step.\nName targets m.target_name(step, analysis) and write only under m.path(...). Return the targets as {step: [targets]}.\nGive every AnonymousTarget working_dir=m.workdir.\nStart every spec with m.stamp(...) of the scripts and configuration files it reads. Write outputs to a temporary name and move them into place last, so a failed job leaves no output that looks complete.\nRefer to the module’s files with m.script(name) and m.file(path).",
+    "crumbs": [
+      "Developing the module"
+    ]
+  },
+  {
+    "objectID": "developing.html#checks",
+    "href": "developing.html#checks",
+    "title": "Developing the module",
+    "section": "Checks",
+    "text": "Checks\n\n\nTerminal\n\npixi run test     # schema, build(), helpers\npixi run smoke    # the whole example workflow with the local backend\n\nCI runs pixi run test on every push and pull request, and pixi run smoke after it (smoke_in_ci in .copier-answers.yml decides; change it with copier update --data smoke_in_ci=...). After changing pixi.toml, run pixi install --all and commit pixi.lock.\nIf the example in analyses.yml takes too long for a smoke run, write a smaller configuration (e.g. test/smoke/analyses.yml, with paths relative to the module folder) and point the smoke task at it in pixi.toml: bash tools/smoke-run.sh 1200 test/smoke/analyses.yml. workflow.py reads the file named by GWF_ANALYSES, so GWF_ANALYSES=test/smoke/analyses.yml gwf status shows that workflow.",
+    "crumbs": [
+      "Developing the module"
+    ]
+  },
+  {
+    "objectID": "developing.html#releasing",
+    "href": "developing.html#releasing",
+    "title": "Developing the module",
+    "section": "Releasing",
+    "text": "Releasing\nRelease a version when the module changes in a way a parent project should pick up, and tag it with a semantic version: v1.0.0, then v1.1.0 for new features and settings, v1.0.1 for fixes, v2.0.0 when a configuration that worked before no longer does, or gives different results. Parent projects pin the submodule to these tags.\nOn main, with everything committed:\n\n\nTerminal\n\npixi run release minor --dry-run   # the checks, and the command it would print\npixi run release minor             # or major, patch, an exact version; --pre for an rc\n\ntools/release.sh needs no network or login. It takes the next version from the latest local vX.Y.Z tag (the version lives only in the tags) and runs pixi run release-check: in a fresh clone of the commit (with downloads/, if there is one) it checks that pixi.lock is current, runs the unit tests and the whole example workflow. Then it tags the commit locally and prints one gh command. Push main if you have not, and run that command anywhere you are logged in to GitHub; it does not touch the repository folder. It checks that the Tests workflow passed on the commit and creates the GitHub release, and with it the tag. The script also prints how to move a parent project to the new version. pixi run release-check alone runs only the local checks.",
+    "crumbs": [
+      "Developing the module"
+    ]
+  },
+  {
+    "objectID": "developing.html#template-updates",
+    "href": "developing.html#template-updates",
+    "title": "Developing the module",
+    "section": "Template updates",
+    "text": "Template updates\nA weekly workflow opens a pull request when the template has a new release. To update by hand: pixi exec copier update (with a clean working tree), then pixi install --all, pixi run test and pixi run smoke.",
+    "crumbs": [
+      "Developing the module"
+    ]
+  },
+  {
+    "objectID": "outputs.html",
+    "href": "outputs.html",
+    "title": "Output files",
+    "section": "",
+    "text": "Under the module’s output_dir, per reference R:\n\n\n\n\n\n\n\n\nStep\nOutput keys\nFiles in references/R/\n\n\n\n\nreference\nfasta, fai, dict, amb, ann, bwt, pac, sa\nreference.fa (masked, short contigs dropped) and its indexes\n\n\nregions\nregions\nregions.draft.tsv: one region per contig, ploidy 2/2 except special_contigs\n\n\n\nPer analysis A and sample S, in A/samples/S/:\n\n\n\n\n\n\n\n\nStep\nOutput keys\nFiles\n\n\n\n\nreads\nshards\nshards/unmapped_NNNN.bam\n\n\nmap (per shard)\nbam\nshards/mapped_NNNN.bam\n\n\nbam\nbam, bai, metrics\nS.bam, S.bai (duplicates removed, coordinate-sorted), S.markdup.txt\n\n\ncoverage\ncoverage\nS.coverage.tsv: mean depth per region\n\n\n\nPer analysis, in A/:\n\n\n\n\n\n\n\n\nStep\nOutput keys\nFiles\n\n\n\n\nsex\nsamples, regions\nsex/samples.tsv (depth ratios, suggested sex), sex/regions.suggested.tsv (candidate X contigs set to 2/1)\n\n\ncall (per sample, batch B, ploidy P)\ngvcf, tbi\ncalls/S/batch_B_ploidy_P.g.vcf.gz (BP_RESOLUTION gVCF)\n\n\ngenotype (per class and chunk)\nvcf\ngenotypes/chunks/batch_B_fploidy_F_mploidy_M_chunk_NNNNN.vcf.gz\n\n\nconcat (per class)\nvcf, tbi\ngenotypes/batch_B_fploidy_F_mploidy_M.vcf.gz: the cohort’s genotypes at all sites of the class\n\n\n\nUnless keep_intermediate is true, bam empties the shards and concat the chunks once they are used, keeping their modification times so that gwf still counts them as made. Should a target that reads them have to run again (its spec changed, e.g. a new pixi.lock), it stops with a message: delete the emptied files and run gwf again.\nThe step and output key name a file in references from other modules, e.g. @recalling:concat/A_1_f2_m1:vcf (see Use as a submodule).\nRecords written every time the workflow is defined:\n\n\n\n\n\n\n\nFile\nContent\n\n\n\n\nconfig.yml\nthe configuration used, with defaults filled in\n\n\nprovenance.json\nthe module’s and project’s commits and uncommitted changes, the sha256 of pixi.lock and of the configuration, gwf’s version\n\n\nprovenance-history.jsonl\na time-stamped line each time provenance.json changed",
+    "crumbs": [
+      "Output files"
+    ]
+  },
+  {
+    "objectID": "submodule.html",
+    "href": "submodule.html",
+    "title": "Use as a submodule",
+    "section": "",
+    "text": "A parent project combines modules by adding them as git submodules and listing them in its own analyses.yml. All targets end up in one gwf workflow, so gwf works out the dependencies between modules from the files they declare.",
+    "crumbs": [
+      "Use as a submodule"
+    ]
+  },
+  {
+    "objectID": "submodule.html#add-the-module",
+    "href": "submodule.html#add-the-module",
+    "title": "Use as a submodule",
+    "section": "Add the module",
+    "text": "Add the module\n\n\nTerminal\n\ngit submodule add https://github.com/munch-group/recalling.git modules/recalling\ncd modules/recalling && git checkout v1.0.0 && cd ../..   # a released version\ngit add .gitmodules modules/recalling\ngit commit -m \"Add recalling v1.0.0\"\n\nThe parent’s commit records the module’s exact commit: that is what makes the project’s results reproducible. Use released versions (tags) where you can.",
+    "crumbs": [
+      "Use as a submodule"
+    ]
+  },
+  {
+    "objectID": "submodule.html#the-parent-project",
+    "href": "submodule.html#the-parent-project",
+    "title": "Use as a submodule",
+    "section": "The parent project",
+    "text": "The parent project\nThe parent needs, at its root:\n\nworkflow.py and _gwfmodule.py: copy them from this module (they belong to the module template, and are the same in every module);\n.gwfconf.json with \"use_spec_hashes\": true, and a .gitignore that ignores steps/ and .gwf/ (copy both from this module);\na pixi.toml whose default environment has gwf and pyyaml: this is the Python that imports the modules’ *_workflow.py files;\nanalyses.yml, listing the modules.\n\naccount: my-project\nmodules:\n  recalling:\n    path: modules/recalling\n    references:\n      papAnu4: {fasta: data/papAnu4.fa.gz}\n    analyses:\n      - name: baboons\n        reference: papAnu4\n        samples: config/baboons.samples.tsv\n        regions: config/papAnu4.regions.tsv\n  downstream:\n    path: modules/other-module\n    analyses:\n      - name: from_calls\n        vcf: \"@recalling:concat/baboons_0_f2_m2:vcf\"\nThen:\n\n\nTerminal\n\npixi run python _gwfmodule.py install-envs   # every module's tool environment\npixi run gwf run",
+    "crumbs": [
+      "Use as a submodule"
+    ]
+  },
+  {
+    "objectID": "submodule.html#references-to-other-modules-outputs",
+    "href": "submodule.html#references-to-other-modules-outputs",
+    "title": "Use as a submodule",
+    "section": "References to other modules’ outputs",
+    "text": "References to other modules’ outputs\nA string value starting with @ refers to outputs of a module listed earlier in the file:\n\n\n\n\n\n\n\nReference\nValue\n\n\n\n\n@module:step\nlist of all outputs of the step’s targets\n\n\n@module:step:output\nlist of that named output of each of the step’s targets\n\n\n@module:step/analysis:output\nthat one file, as a string\n\n\n\n@@ stands for a literal @. For wiring that this cannot express, call the modules’ build() from Python instead: workflow_from_yaml in _gwfmodule.py shows how, and build() returns the targets by step.",
+    "crumbs": [
+      "Use as a submodule"
+    ]
+  },
+  {
+    "objectID": "submodule.html#several-uses-of-one-module",
+    "href": "submodule.html#several-uses-of-one-module",
+    "title": "Use as a submodule",
+    "section": "Several uses of one module",
+    "text": "Several uses of one module\nThe same module can appear under several keys (with different configurations); the key prefixes the target names and is the default output folder, so the uses do not collide.",
+    "crumbs": [
+      "Use as a submodule"
+    ]
+  },
+  {
+    "objectID": "submodule.html#updating-the-module",
+    "href": "submodule.html#updating-the-module",
+    "title": "Use as a submodule",
+    "section": "Updating the module",
+    "text": "Updating the module\n\n\nTerminal\n\ncd modules/recalling\ngit fetch --tags && git checkout v1.1.0\ncd ../..\npixi run python _gwfmodule.py install-envs\npixi run gwf status        # see what the update makes rerun\ngit commit -am \"Update recalling to v1.1.0\"\n\nChange the module itself in its own repository (or on a branch inside the submodule), release it, and then update the parent. While the submodule has uncommitted changes, the workflow refuses to run unless GWF_ALLOW_DIRTY=1 is set (see Reproducibility).",
+    "crumbs": [
+      "Use as a submodule"
+    ]
+  },
+  {
+    "objectID": "index.html",
+    "href": "index.html",
+    "title": "recalling",
+    "section": "",
+    "text": "Read mapping, sex-aware variant calling and joint genotyping with GATK as a gwf module\nThis repository is a gwf analysis module. It runs on its own, driven by analyses.yml, and as a component of a larger gwf project that adds it as a git submodule and lists it in its own analyses.yml.",
+    "crumbs": [
+      "recalling"
+    ]
+  },
+  {
+    "objectID": "index.html#run-it-on-its-own",
+    "href": "index.html#run-it-on-its-own",
+    "title": "recalling",
+    "section": "Run it on its own",
+    "text": "Run it on its own\n\n\nTerminal\n\ngit clone https://github.com/munch-group/recalling.git\ncd recalling\npixi install --frozen          # the workflow definition environment\npixi run install-envs          # the tool environment the jobs run in\npixi run gwf config set backend slurm   # on a Slurm cluster\npixi run gwf run\npixi run gwf status\n\nanalyses.yml lists the analyses (see Configuration), and the outputs land in steps/recalling/ (see Output files). To try it on a laptop, start workers in a second terminal with pixi run gwf -b local workers and use pixi run gwf -b local run, or run pixi run smoke, which does both.",
+    "crumbs": [
+      "recalling"
+    ]
+  },
+  {
+    "objectID": "index.html#how-a-run-goes",
+    "href": "index.html#how-a-run-goes",
+    "title": "recalling",
+    "section": "How a run goes",
+    "text": "How a run goes\nThe pipeline is the one the primate diversity panel was called with (Pankratov, Pedersen et al., A Curated Genome-Scale Nucleotide Diversity Panel of Non-Human Primates; their code is CC BY 4.0), with the same tool versions (GATK 4.4.0.0, Picard 3.1.1, bwa 0.7.17, samtools 1.19.2, BBMap 39.06), so that new samples are called like the panel’s:\n\nMap. For each reference: download, optional masking, contigs under 1 kb dropped, indexes. For each sample: FASTQs (downloaded and md5-checked, or local) to an unmapped BAM, split into shards, adapters marked, mapped with bwa mem and merged with MergeBamAlignment; shards merged, duplicates removed, sorted. Depth per region.\nCheck sexes and regions. Calling needs the ploidy of every region for females and males (the regions table) and every sample’s genetic sex. Until the analysis has both, it stops here. The sex step writes sex/samples.tsv (each sample’s X and Y depth relative to the autosomes, and a suggested sex) and sex/regions.suggested.tsv (candidate X contigs: low depth in most reported males, normal in most females). Copy the draft regions table (references/R/regions.draft.tsv), set the ploidies of X (2/1; pseudoautosomal parts 2/2), Y (0/1) and mitochondria (1/1), and give it as the analysis’s regions; put the sexes in the sample table.\nCall and genotype. HaplotypeCaller per sample, batch and ploidy; GenomicsDBImport and GenotypeGVCFs (all sites) per genotyping class and chunk; the chunks sorted into one VCF per class.\n\nEvery target and output is known when the workflow is defined, so gwf status shows the whole run.",
+    "crumbs": [
+      "recalling"
+    ]
+  },
+  {
+    "objectID": "index.html#use-it-in-a-project",
+    "href": "index.html#use-it-in-a-project",
+    "title": "recalling",
+    "section": "Use it in a project",
+    "text": "Use it in a project\nSee Use as a submodule.",
+    "crumbs": [
+      "recalling"
+    ]
+  }
+]
