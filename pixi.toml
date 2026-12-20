@@ -27,7 +27,7 @@ pytest = ">=8"
 [tasks]
 test = { cmd = "pytest -q test", description = "Unit tests: schema, build(), helpers" }
 install-envs = { cmd = "python _gwfmodule.py install-envs", description = "Install the tool environments of the modules in analyses.yml" }
-smoke = { cmd = "bash tools/smoke-run.sh", env = { GWF_ALLOW_DIRTY = "1" }, description = "Run the example workflow with the local backend" }
+smoke = { cmd = "bash tools/smoke-run.sh 2400", env = { GWF_ALLOW_DIRTY = "1" }, description = "Run the example workflow with the local backend (about 20 minutes: 52 targets, each starting Java)" }
 release-check = { cmd = "bash tools/release-check.sh", description = "Before a release: clean tree, current pixi.lock, unit tests and the example workflow, in a fresh clone" }
 release = { cmd = "bash tools/release.sh", description = "Release a version: checks, then a GitHub release and tag (pixi run release minor; see tools/release.sh --help)" }
 
