@@ -1,0 +1,10 @@
+region	chrom	start	end	batch	female_ploidy	male_ploidy
+chr1	chr1	0	60000	0	2	2
+chr2	chr2	0	30000	0	2	2
+scaffold_1	scaffold_1	0	3000	0	2	2
+scaffold_2	scaffold_2	0	3000	0	2	2
+scaffold_3	scaffold_3	0	3000	0	2	2
+chrX_PAR	chrX	0	8000	1	2	2
+chrX	chrX	8000	40000	1	2	1
+chrY	chrY	0	10000	1	0	1
+chrM	chrM	0	4000	1	1	1

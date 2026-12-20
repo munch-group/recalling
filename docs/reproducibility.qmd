@@ -1,0 +1,77 @@
+---
+title: Reproducibility
+---
+
+A result is reproducible when the commit of the project that produced it
+determines everything that went into it. The module template makes that so
+by keeping each of these fixed and recorded:
+
+| What | How |
+|:---|:---|
+| module code | the parent's commit records the submodule's commit |
+| configuration | `analyses.yml` is committed; the resolved configuration is written to `config.yml` |
+| software | `pixi.lock` is committed; jobs run with `pixi run --frozen` |
+| input data | small example data is committed; real data is referred to by path, or downloaded with a checksum check |
+| what was run | `provenance.json` records commits, uncommitted changes and hashes |
+
+## Uncommitted changes
+
+Defining the workflow (any `gwf` command) fails when the module or the project
+has uncommitted changes, including untracked files that are not ignored. Set
+`GWF_ALLOW_DIRTY=1` while developing; `provenance.json` then records the
+changes. Outputs (`steps/`), gwf's state (`.gwf/`) and pixi's environments
+(`.pixi/`) must be ignored by `.gitignore`. Changes to `.gwfconf.json` are
+not counted: it holds gwf's runtime settings.
+
+## When targets rerun
+
+gwf reruns a target when an input is newer than an output, and, with spec
+hashes on (`use_spec_hashes` in `.gwfconf.json`), when its spec text changes.
+The module makes everything that matters part of the spec:
+
+- parameters are on the command line in the spec;
+- every spec starts with comments holding the sha256 of the module's
+  `pixi.lock` and of the scripts and configuration files it reads
+  (`m.stamp(...)`), so changing a script reruns the targets that use it, and
+  changing the environment reruns everything that runs in it;
+- specs hold no absolute paths: paths are relative to the workflow's folder,
+  and pixi is found when the job runs. Moving or cloning the project
+  elsewhere therefore reruns nothing. pixi environments cannot move with it:
+  after moving a project, delete its `.pixi/` folders (`find . -name .pixi
+  -type d -prune -exec rm -rf {} +`) and run `pixi install --frozen` and
+  `pixi run install-envs`, which recreate the same environments.
+
+## Software
+
+The `tool` environment holds the analysis software; the default environment
+holds only what defining the workflow needs. Software that is not on
+conda-forge or bioconda goes into the munch-group conda channel, rather than
+being run from a path on the cluster.
+
+Install the tool environments before submitting jobs
+(`pixi run install-envs`), so that jobs do not all install them at once.
+
+## Data
+
+Download external data in a target that checks the file against a known
+sha256, from a versioned source (a Zenodo DOI, a release of a database),
+over https:
+
+```python
+def download(m, url, sha256, output):
+    spec = f"""
+set -euo pipefail
+curl -fsSL -o {output}.tmp {url}
+echo "{sha256}  {output}.tmp" | sha256sum -c -
+mv {output}.tmp {output}
+"""
+    return AnonymousTarget(inputs=[], outputs=[output], spec=spec,
+                           working_dir=m.workdir)
+```
+
+## Releasing
+
+Tag module releases with semantic versions (`v1.2.0`). When a paper or
+report is finished, tag the parent project and archive it (e.g. on Zenodo,
+with its submodules); the tag then pins every module, lock file and
+configuration.

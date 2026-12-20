@@ -1,0 +1,89 @@
+# recalling
+
+A gwf analysis module made from the munch-group-tool Copier template
+(`.copier-answers.yml` records the version). It runs standalone (`gwf run` in
+this folder, configured by `analyses.yml`) and as a git submodule of a parent
+gwf project that lists it in its own `analyses.yml`.
+
+## Files
+
+- `recalling_workflow.py`: `SCHEMA` (the module's configuration) and
+  `build(gwf, config, *, prefix, output_dir, run_prefix)`, which adds the
+  targets and returns them as `{step: [targets]}`. The module's own code.
+- `scripts/`: the programs targets run, in the pixi `tool` environment.
+- `workflow.py`, `_gwfmodule.py`, `tools/`, `.github/workflows/`:
+  owned by the template. Do not edit them here; changes belong in
+  munch-group-tool and arrive with `copier update`.
+- `docs/`: Quarto site. Keep `configuration.qmd` and `outputs.qmd` in step
+  with `SCHEMA` and the targets.
+
+## This module
+
+The primate diversity panel's mapping/calling/genotyping pipeline
+(../Primate-Recalling-main/scripts/main_workflow, CC BY 4.0; NOTICE lists
+the credit and every deliberate difference: keep it current). Made on
+2026-12-20. Never `git push` branches or tags, and never create releases:
+Kasper does that. Give the commands instead.
+
+- Tool versions are the panel's on purpose (pixi.toml): do not upgrade
+  them. gatk4 4.4.0.0 and bwa 0.7.17 exist for linux-64 only, hence the
+  single platform.
+- The original's sentinel `done/` files and `os.path.isfile` fan-out are
+  gone: every target is known when the workflow is defined. The shard
+  count comes from FASTQ sizes (`gigabytes_per_shard`, `SPLIT_TO_N_FILES`);
+  batches, calling sets and genotyping chunks from the committed regions
+  table; sexes from the sample table. `scripts/regions.py` computes calling
+  sets and chunks both in build() and in the jobs: change it in one place.
+  `scripts/regions.py` and `scripts/samples.py` are imported when the
+  workflow is defined, so they must stay standard-library only.
+- An analysis without `regions`, or with a sample lacking `sex`, stops
+  after `sex` (warning at definition time). That is the two-stage design:
+  map, check `sex/`, commit regions and sexes, then call.
+- gwf reruns a target whose output is missing, so intermediates cannot be
+  deleted. `bam` and `concat` instead empty the shards/chunks keeping their
+  mtimes (`keep_intermediate: false`), and targets reading them refuse
+  empty files with a message to delete them.
+- Specs run under /bin/sh with `set -u`: never expand a variable that may be
+  unset (e.g. `$SLURM_JOB_ID`) outside `${VAR:-}` or a guarded branch.
+- The smoke run (52 targets on data/example, made by make_example.py) takes
+  a few minutes.
+
+## Rules (they keep results reproducible)
+
+- `*_workflow.py` imports only the standard library, PyYAML and gwf: it runs
+  in the parent project's Python. Analysis software goes in
+  `[feature.tool.dependencies]` in pixi.toml and runs via `m.run` in specs.
+- No work at import time, no global state, no mutable default arguments.
+- Targets: `m.target_name(step, analysis)`, outputs only under `m.path(...)`,
+  `working_dir=m.workdir` on every AnonymousTarget, and every spec starts
+  with `m.stamp(<scripts and config files it reads>)`. Write to a temporary
+  file and `mv` it into place last.
+- No absolute paths in specs (gwf hashes spec text; moving the project must
+  not rerun anything). Use `m.script()`, `m.file()`, `m.path()`.
+- Every configuration key is in `SCHEMA` with a description.
+- External data: https, a versioned source, a sha256 check in the target.
+- After changing pixi.toml: `pixi install --all`, commit pixi.lock.
+
+## Checks
+
+    pixi run test            # unit tests
+    pixi run smoke           # whole example workflow, local backend
+    pixi run release-check   # both, in a fresh clone; before tagging
+
+CI runs the unit tests and the smoke run. Releases are tags (vX.Y.Z) that Kasper makes with `pixi run release
+<major|minor|patch>`: tools/release.sh runs release-check, tags locally and
+prints a gh command (run outside the repository folder) that creates the
+GitHub release.
+
+A module whose example is too slow for a smoke run gives the smoke task a
+smaller configuration: `tools/smoke-run.sh <timeout> <config>`, which sets
+`GWF_ANALYSES` (read by workflow.py; paths stay relative to the module).
+
+Defining the workflow fails on uncommitted changes unless `GWF_ALLOW_DIRTY=1`
+is set (the pixi tasks set it).
+
+GWF reference: https://gwf.app/. In gwf 2.1, the local backend ignores
+executors (hence `m.run`), `AnonymousTarget`'s default `working_dir` is "."
+(the folder gwf was started from), spec hashes are off unless
+`use_spec_hashes` is set (the template's `.gwfconf.json` sets it), and the
+local backend's settings are `backend.local.port` / `backend.local.host`.

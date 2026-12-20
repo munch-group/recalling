@@ -1,0 +1,45 @@
+---
+title: Output files
+---
+
+Under the module's `output_dir`, per reference `R`:
+
+| Step | Output keys | Files in `references/R/` |
+|:---|:---|:---|
+| `reference` | `fasta`, `fai`, `dict`, `amb`, `ann`, `bwt`, `pac`, `sa` | `reference.fa` (masked, short contigs dropped) and its indexes |
+| `regions` | `regions` | `regions.draft.tsv`: one region per contig, ploidy 2/2 except `special_contigs` |
+
+Per analysis `A` and sample `S`, in `A/samples/S/`:
+
+| Step | Output keys | Files |
+|:---|:---|:---|
+| `reads` | `shards` | `shards/unmapped_NNNN.bam` |
+| `map` (per shard) | `bam` | `shards/mapped_NNNN.bam` |
+| `bam` | `bam`, `bai`, `metrics` | `S.bam`, `S.bai` (duplicates removed, coordinate-sorted), `S.markdup.txt` |
+| `coverage` | `coverage` | `S.coverage.tsv`: mean depth per region |
+
+Per analysis, in `A/`:
+
+| Step | Output keys | Files |
+|:---|:---|:---|
+| `sex` | `samples`, `regions` | `sex/samples.tsv` (depth ratios, suggested sex), `sex/regions.suggested.tsv` (candidate X contigs set to 2/1) |
+| `call` (per sample, batch B, ploidy P) | `gvcf`, `tbi` | `calls/S/batch_B_ploidy_P.g.vcf.gz` (BP_RESOLUTION gVCF) |
+| `genotype` (per class and chunk) | `vcf` | `genotypes/chunks/batch_B_fploidy_F_mploidy_M_chunk_NNNNN.vcf.gz` |
+| `concat` (per class) | `vcf`, `tbi` | `genotypes/batch_B_fploidy_F_mploidy_M.vcf.gz`: the cohort's genotypes at all sites of the class |
+
+Unless `keep_intermediate` is true, `bam` empties the shards and `concat`
+the chunks once they are used, keeping their modification times so that gwf
+still counts them as made. Should a target that reads them have to run
+again (its spec changed, e.g. a new pixi.lock), it stops with a message:
+delete the emptied files and run gwf again.
+
+The step and output key name a file in references from other modules, e.g.
+`@recalling:concat/A_1_f2_m1:vcf` (see [Use as a submodule](submodule.qmd)).
+
+Records written every time the workflow is defined:
+
+| File | Content |
+|:---|:---|
+| `config.yml` | the configuration used, with defaults filled in |
+| `provenance.json` | the module's and project's commits and uncommitted changes, the sha256 of `pixi.lock` and of the configuration, gwf's version |
+| `provenance-history.jsonl` | a time-stamped line each time `provenance.json` changed |

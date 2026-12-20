@@ -1,0 +1,131 @@
+---
+title: Configuration
+---
+
+The workflow is configured in `analyses.yml`. The same file format serves a
+standalone run of this module and a parent project combining several modules:
+
+```yaml
+account: my-slurm-account        # optional: Slurm account for every target
+
+modules:
+  recalling:                     # key: prefixes every target name
+    path: .                      # the module's folder
+    output_dir: steps/recalling  # optional, default steps/<key>
+    # the module's own configuration:
+    references:
+      papAnu4:
+        fasta: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/008/728/515/GCF_008728515.1_Panubis1.0/GCF_008728515.1_Panubis1.0_genomic.fna.gz
+        md5: ...
+        special_contigs: {NC_044997.1: chrX}
+    analyses:
+      - name: Papio_anubis       # a cohort, genotyped jointly
+        reference: papAnu4
+        samples: config/Papio_anubis.samples.tsv
+        regions: config/papAnu4.regions.tsv   # add once checked
+```
+
+Paths are relative to the folder holding `analyses.yml`; paths in a sample
+table are relative to the table's folder. The configuration is checked
+against `SCHEMA` in `recalling_workflow.py` when the workflow is defined:
+unknown keys, missing keys and wrong types are errors, and defaults are
+filled in. The configuration actually used is written to
+`<output_dir>/config.yml`.
+
+## References
+
+`references` maps names (letters, digits, `_ . -`) to genomes:
+
+| Key | Default | Meaning |
+|:---|:---|:---|
+| `fasta` | required | the FASTA (may be gzipped): a path or an https/http/ftp URL |
+| `md5`, `sha256` | | checksum of the FASTA file, checked |
+| `mask` | | BED of regions to mask with N before anything else |
+| `min_contig_length` | 1000 | shorter contigs are dropped |
+| `special_contigs` | `{}` | `{contig: chrX \| chrY \| chrM}`: ploidies 2/1, 0/1, 1/1 in the draft regions table |
+| `batch_length` | 30000000 | the draft regions table puts contigs in batches of about this many bases |
+
+## Analyses
+
+An analysis is a cohort of samples mapped to one reference and genotyped
+jointly (the panel had one per species).
+
+| Key | Default | Meaning |
+|:---|:---|:---|
+| `name` | required | label used in target names and output folders |
+| `reference` | required | a name from `references` |
+| `samples` | required | the sample table, below |
+| `regions` | | the regions table, below. Without it (or while a sample has no sex), the analysis stops after mapping, coverage and the sex check |
+| `resources` | | gwf options per step for this analysis |
+
+and any of the settings below, for this analysis.
+
+## Settings
+
+Module-wide, and overridable per analysis:
+
+| Key | Default | Meaning |
+|:---|:---|:---|
+| `gigabytes_per_shard` | 4 | gzipped FASTQ per mapping job: a sample is mapped in ceil(size / this) shards (4 GB is about the panel's 48 million reads) |
+| `chunk_size` | 2000000 | regions longer than this are genotyped in pieces of this size, one job each |
+| `segments_per_group` | 1000 | shorter regions are genotyped together, up to this many per job |
+| `genomicsdb_batch_size` | 50 | GenomicsDBImport `--batch-size` |
+| `sex_min_length` | 1000000 | the sex check uses regions of at least this length |
+| `keep_intermediate` | false | keep mapping shards and genotyping chunks (otherwise emptied once used) |
+| `scratch` | `/scratch/$SLURM_JOB_ID` | temporary folder in Slurm jobs; outside Slurm a folder under the output folder |
+| `haplotypecaller_args` | | further HaplotypeCaller options |
+| `genotypegvcfs_args` | | further GenotypeGVCFs options |
+
+## The sample table
+
+Tab-separated, one line per sequencing run (a pair of gzipped FASTQs):
+
+| Column | Meaning |
+|:---|:---|
+| `sample` | the sample; several lines for several runs, which are concatenated |
+| `sex` | F or M (genetic sex); may be empty until the sex check has run |
+| `r1`, `r2` | the FASTQs: paths (relative to the table) or URLs to download |
+| `r1_md5`, `r2_md5` | optional md5 sums, checked |
+| `r1_bytes`, `r2_bytes` | file sizes, for the number of shards; required for URLs |
+
+`scripts/samples.py` makes one from the panel's supplementary table 2
+(`from-panel`, with `--column BAM_FOLDER --value <species folder>` to pick a
+cohort) or from an ENA file report (`from-ena`; the URL is in the script).
+Both use https URLs and fill in md5 sums and sizes.
+
+## The regions table
+
+Tab-separated, the panel's format: `region chrom start end batch
+female_ploidy male_ploidy`, one line per region (a contig or part of one;
+0-based start, exclusive end). Every region of a batch with the same ploidy
+is called in one HaplotypeCaller job per sample; joint genotyping runs per
+class (batch, female ploidy, male ploidy). Start from the draft that the
+`regions` step writes and the suggestions of the `sex` step (see the [home
+page](index.qmd)).
+
+## Resources
+
+Every step (`reference`, `regions`, `reads`, `map`, `bam`, `coverage`,
+`sex`, `call`, `genotype`, `concat`) takes gwf options (`cores`, `memory`,
+`walltime`, `account`, ...), module-wide or per analysis; the analysis's own
+win. The defaults are the panel's (`DEFAULT_RESOURCES` in
+`recalling_workflow.py`). Java heaps are set from `memory`; `cores` sets the
+threads of bwa mem, HaplotypeCaller and GenomicsDBImport.
+
+```yaml
+    resources:
+      map: {cores: 4, memory: 24g}
+    analyses:
+      - name: big
+        ...
+        resources:
+          genotype: {memory: 64g}
+```
+
+## Other keys of a module section
+
+| Key | Meaning |
+|:---|:---|
+| `path` | folder of the module |
+| `output_dir` | folder for all of the module's output, default `steps/<key>` |
+| `run_prefix` | replaces the command that runs tools in the module's pixi `tool` environment, e.g. `""` to use the programs on `PATH` (not reproducible) |

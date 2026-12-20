@@ -1,0 +1,51 @@
+# Analyses run by the standalone workflow (`gwf run` in this folder).
+#
+# A parent project lists this module in its own analyses.yml in the same way,
+# with `path` pointing at the submodule (e.g. modules/recalling).
+# Paths are relative to the folder holding this file; paths in a sample
+# table are relative to the table's folder.
+
+# Slurm account for every target (leave empty to run locally)
+account:
+
+modules:
+  # The key ("recalling") prefixes every target name.
+  recalling:
+    path: .
+    output_dir: steps/recalling
+
+    # --- the module's own configuration (see SCHEMA in recalling_workflow.py) ---
+    # Reference genomes by name: a path or an https URL (checked against md5
+    # or sha256 when given), e.g.
+    #   papAnu4:
+    #     fasta: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/008/728/515/GCF_008728515.1_Panubis1.0/GCF_008728515.1_Panubis1.0_genomic.fna.gz
+    #     special_contigs: {NC_044997.1: chrX}
+    references:
+      sim:
+        fasta: data/example/reference.fa.gz
+        special_contigs: {chrX: chrX, chrY: chrY, chrM: chrM}
+
+    analyses:
+      # Simulated example data (data/README.md): small enough for a laptop.
+      - name: example
+        reference: sim
+        samples: data/example/samples.tsv
+        # the regions table, edited from steps/recalling/references/sim/
+        # regions.draft.tsv: PAR split off chrX
+        regions: data/example/regions.tsv
+        # tiny data: two mapping shards per sample, several genotyping chunks
+        gigabytes_per_shard: 0.00025
+        chunk_size: 20000
+        segments_per_group: 2
+        sex_min_length: 20000
+        # small jobs: no more than a laptop (or a CI runner) has
+        resources:
+          reference: {memory: 2g, walltime: "00:10:00"}
+          reads: {memory: 2g, walltime: "00:10:00"}
+          map: {memory: 2g, walltime: "00:10:00"}
+          bam: {memory: 2g, walltime: "00:10:00"}
+          coverage: {memory: 1g, walltime: "00:10:00"}
+          sex: {memory: 1g, walltime: "00:10:00"}
+          call: {memory: 2g, walltime: "00:10:00"}
+          genotype: {memory: 2g, walltime: "00:10:00"}
+          concat: {memory: 2g, walltime: "00:10:00"}

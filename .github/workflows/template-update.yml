@@ -1,0 +1,125 @@
+name: Template update
+
+# Checks weekly for a new release of the munch-group gwf module template (munch-group-tool) and,
+# if there is one, opens (or updates) a pull request that applies it with
+# `copier update`. Conflicts are left as conflict markers in the pull request,
+# for you to resolve on its branch.
+#
+# Needs the TEMPLATE_UPDATE_TOKEN secret (an org secret in munch-group): a
+# token that can push to this repository and open pull requests. The default
+# GITHUB_TOKEN cannot be used, because it may not change files under
+# .github/workflows/, and pull requests it opens do not trigger CI.
+
+on:
+  schedule:
+    - cron: "17 5 * * 1"  # Mondays 05:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: template-update
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    env:
+      COPIER: copier>=9.4,<10
+      BRANCH: template-update
+    steps:
+      - name: Check for the token
+        env:
+          TOKEN: ${{ secrets.TEMPLATE_UPDATE_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::The TEMPLATE_UPDATE_TOKEN secret is not available to this repository."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # copier update compares against the project's history
+          token: ${{ secrets.TEMPLATE_UPDATE_TOKEN }}
+
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          run-install: false
+
+      - name: Apply the latest template release
+        id: update
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          version() { sed -n 's/^_commit: *//p' "${1:-.copier-answers.yml}"; }
+          old=$(version)
+
+          # An open update pull request that already has the latest release
+          # may hold your conflict resolutions: leave it alone.
+          latest=$(git ls-remote --tags --refs "$(sed -n 's/^_src_path: *//p' .copier-answers.yml | sed 's#^gh:#https://github.com/#')" \
+                   | sed 's#.*refs/tags/##' | grep -E '^v?[0-9]+(\.[0-9]+)*$' | sort -V | tail -1)
+          if git rev-parse -q --verify "origin/$BRANCH" >/dev/null &&
+             [ "$(git show "origin/$BRANCH:.copier-answers.yml" | sed -n 's/^_commit: *//p')" = "$latest" ]; then
+            echo "The $BRANCH branch already has template $latest."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          pixi exec --spec "$COPIER" copier update --defaults --skip-tasks
+          new=$(version)
+          if [ "$new" = "$old" ]; then
+            echo "Already on the latest template release ($old)."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          conflicts=$(git grep -l -e '^<<<<<<< before updating' -- . || true)
+          if [ -z "$conflicts" ]; then
+            pixi lock  # take in any dependency changes from the template
+          fi
+          {
+            echo "changed=true"
+            echo "old=$old"
+            echo "new=$new"
+            echo "conflicts<<EOF"
+            if [ -n "$conflicts" ]; then echo "$conflicts"; fi
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Write the pull request description
+        if: steps.update.outputs.changed == 'true'
+        env:
+          OLD: ${{ steps.update.outputs.old }}
+          NEW: ${{ steps.update.outputs.new }}
+          CONFLICTS: ${{ steps.update.outputs.conflicts }}
+        run: |
+          {
+            echo "Updates this project from template $OLD to $NEW with \`copier update\`."
+            echo
+            echo "Template changes: https://github.com/munch-group/munch-group-tool/compare/$OLD...$NEW"
+            echo
+            if [ -n "$CONFLICTS" ]; then
+              echo "**These files have conflicts** (marked \`<<<<<<< before updating\` /"
+              echo "\`>>>>>>> after updating\`). Resolve them on this branch, then run"
+              echo "\`pixi install\` to update \`pixi.lock\`, and commit:"
+              echo
+              echo "$CONFLICTS" | sed 's/^/- `/; s/$/`/'
+            else
+              echo "There were no conflicts, and \`pixi.lock\` has been updated."
+            fi
+            echo
+            echo "Pushing a new commit to this branch is fine. The workflow leaves the branch"
+            echo "alone until there is a newer template release, and then replaces it, so"
+            echo "merge or close this pull request before that."
+          } > "$RUNNER_TEMP/body.md"
+
+      - name: Open or update the pull request
+        if: steps.update.outputs.changed == 'true'
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.TEMPLATE_UPDATE_TOKEN }}
+          branch: ${{ env.BRANCH }}
+          delete-branch: true
+          commit-message: Update from template ${{ steps.update.outputs.new }}
+          title: Update from template ${{ steps.update.outputs.new }}
+          body-path: ${{ runner.temp }}/body.md

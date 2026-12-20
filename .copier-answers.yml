@@ -1,0 +1,11 @@
+# Changes here will be overwritten by Copier; do not edit by hand.
+_commit: 34ef072
+_src_path: gh:munch-group/munch-group-tool
+author_email: kaspermunch@birc.au.dk
+author_name: Kasper Munch
+copyright_year: '2026'
+description: Read mapping, sex-aware variant calling and joint genotyping with GATK
+    as a gwf module
+package_name: recalling
+project_name: recalling
+smoke_in_ci: true

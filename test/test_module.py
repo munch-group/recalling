@@ -1,0 +1,392 @@
+"""
+Tests for the module's configuration and targets, and for _gwfmodule.
+
+They build the workflow in a temporary folder (nothing runs). Run them with
+`pixi run test`. Keep the tests of _gwfmodule as they are (they belong to the
+template) and change the rest to fit your analysis.
+"""
+
+import contextlib
+import importlib.util
+import sys
+import warnings
+from pathlib import Path
+
+import pytest
+import yaml
+from gwf import Workflow
+
+ROOT = Path(__file__).parent.parent.resolve()
+
+
+def _load(path, name):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+ENTRY = _load(ROOT / "recalling_workflow.py", "_test_entry")
+gm = ENTRY.gm
+
+
+@pytest.fixture(autouse=True)
+def allow_dirty(monkeypatch):
+    # Tests run on working trees with uncommitted changes.
+    monkeypatch.setenv(gm.ALLOW_DIRTY_VAR, "1")
+
+
+REGIONS = ENTRY.regions_table
+SAMPLES = ENTRY.sample_table
+
+
+def example_section():
+    config = yaml.safe_load((ROOT / "analyses.yml").read_text())
+    section = dict(config["modules"]["recalling"])
+    for key in ("path", "output_dir", "run_prefix"):
+        section.pop(key, None)
+    # paths in a temporary working dir: point them back at the repository
+    for ref in section["references"].values():
+        ref["fasta"] = str(ROOT / ref["fasta"])
+    for analysis in section["analyses"]:
+        for key in ("samples", "regions"):
+            if analysis.get(key):
+                analysis[key] = str(ROOT / analysis[key])
+    return section
+
+
+def build(tmp_path, section=None, **kwargs):
+    gwf = Workflow(working_dir=str(tmp_path))
+    with _nowarn():
+        targets = ENTRY.build(gwf, section or example_section(),
+                              prefix="mod", output_dir="steps/mod", **kwargs)
+    return gwf, targets
+
+
+@contextlib.contextmanager
+def _nowarn():
+    # e.g. "tool environment not installed" in a fresh checkout
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        yield
+
+
+def write_table(path, rows, columns=("sample", "sex", "r1", "r2")):
+    path.write_text("\t".join(columns) + "\n"
+                    + "".join("\t".join(r) + "\n" for r in rows))
+    return str(path)
+
+
+# -- this module ---------------------------------------------------------
+
+def test_example_config_is_valid():
+    gm.validate(example_section(), ENTRY.SCHEMA)
+
+
+def test_example_targets(tmp_path):
+    gwf, targets = build(tmp_path)
+    counts = {step: len(ts) for step, ts in targets.items()}
+    # 4 samples in 2 shards; 3 calls per sample (batch 0 diploid, batch 1
+    # diploid and haploid); classes: batch 0 2/2 in 7 chunks (chr1 3, chr2 2,
+    # 3 scaffolds in groups of 2), PAR 1, X 2, Y 1, M 1
+    assert counts == {"reference": 1, "regions": 1, "reads": 4, "map": 8, "bam": 4,
+                      "coverage": 4, "sex": 1, "call": 12, "genotype": 12,
+                      "concat": 5}
+
+
+def test_targets_are_prefixed_and_write_under_output_dir(tmp_path):
+    gwf, targets = build(tmp_path)
+    for name, target in gwf.targets.items():
+        assert name.startswith("mod_")
+        for path in target.flattened_outputs():
+            assert (tmp_path / path).resolve().is_relative_to((tmp_path / "steps/mod").resolve())
+
+
+def test_specs_run_in_tool_env_and_are_stamped(tmp_path):
+    gwf, targets = build(tmp_path)
+    for target in gwf.targets.values():
+        assert "pixi.lock sha256" in target.spec
+        assert "run --frozen" in target.spec and "-e tool" in target.spec
+    assert "regions.py sha256" in targets["call"][0].spec
+    assert "regions.tsv sha256" in targets["call"][0].spec
+    assert "sex_check.py sha256" in targets["sex"][0].spec
+
+
+def test_specs_do_not_depend_on_location(tmp_path):
+    # Specs must not contain the absolute path of the project, or gwf would
+    # rerun everything when the project is moved or cloned elsewhere.
+    gwf, targets = build(tmp_path, run_prefix=None)
+    for target in gwf.targets.values():
+        assert str(tmp_path) not in target.spec
+
+
+def test_runs_are_concatenated_and_reads_are_inputs(tmp_path):
+    gwf, targets = build(tmp_path)
+    m2 = gwf.targets["mod_reads_example_M2"]
+    assert "cat " in m2.spec and len(m2.inputs) == 4
+    assert "cat " not in gwf.targets["mod_reads_example_F1"].spec
+
+
+def test_genotyping_uses_each_samples_ploidy(tmp_path):
+    gwf, targets = build(tmp_path)
+    x = gwf.targets["mod_genotype_example_1_f2_m1_00000"]
+    assert "F1\\tsteps/mod/example/calls/F1/batch_1_ploidy_2.g.vcf.gz" in x.spec
+    assert "M1\\tsteps/mod/example/calls/M1/batch_1_ploidy_1.g.vcf.gz" in x.spec
+    y = gwf.targets["mod_genotype_example_1_f0_m1_00000"]
+    assert "M2\\t" in y.spec and "F1\\t" not in y.spec
+
+
+def test_intermediates_are_emptied_unless_kept(tmp_path):
+    gwf, targets = build(tmp_path)
+    assert ": > steps/mod/example/samples/F1/shards/mapped_0001.bam" in targets["bam"][0].spec
+    assert ": > " in targets["concat"][0].spec
+    section = example_section()
+    section["keep_intermediate"] = True
+    gwf, targets = build(tmp_path, section)
+    assert ": > " not in targets["bam"][0].spec
+    assert ": > " not in targets["concat"][0].spec
+
+
+def test_without_regions_the_analysis_stops_after_the_sex_check(tmp_path):
+    section = example_section()
+    section["analyses"][0]["regions"] = None
+    gwf, targets = build(tmp_path, section)
+    assert "call" not in targets and "sex" in targets
+    assert targets["coverage"][0].inputs["regions"] == "steps/mod/references/sim/regions.draft.tsv"
+    with pytest.warns(UserWarning, match="no `regions` table"):
+        ENTRY.build(Workflow(working_dir=str(tmp_path)), section, prefix="mod",
+                    output_dir="steps/mod")
+
+
+def test_without_sexes_the_analysis_stops_after_the_sex_check(tmp_path):
+    section = example_section()
+    table = (ROOT / "data/example/samples.tsv").read_text().replace("\tM\t", "\t\t")
+    (tmp_path / "samples.tsv").write_text(table)
+    for f in (ROOT / "data/example").glob("*.fastq.gz"):
+        (tmp_path / f.name).symlink_to(f)
+    section["analyses"][0]["samples"] = str(tmp_path / "samples.tsv")
+    gwf, targets = build(tmp_path, section)
+    assert "call" not in targets and len(targets["bam"]) == 4
+
+
+def test_urls_are_downloaded_and_need_sizes(tmp_path):
+    url = "https://ftp.sra.ebi.ac.uk/vol1/fastq/ERR109/031/ERR10941631/ERR10941631_{}.fastq.gz"
+    md5 = "b095ebf1af89b33eda147cecd7d7486e"
+    table = write_table(tmp_path / "s.tsv",
+                        [["A", "F", url.format(1), url.format(2), md5, md5, "9e9", "9e9"]],
+                        SAMPLES.COLUMNS)
+    section = example_section()
+    section["analyses"] = [{"name": "x", "reference": "sim", "samples": table}]
+    with pytest.raises(gm.ConfigError, match="not a number"):
+        build(tmp_path, section)
+    write_table(tmp_path / "s.tsv",
+                [["A", "F", url.format(1), url.format(2), md5, md5, "4000000000",
+                  "4000000000"]], SAMPLES.COLUMNS)
+    gwf, targets = build(tmp_path, section)
+    reads = targets["reads"][0]
+    assert reads.inputs == {} and "curl" in reads.spec and md5 in reads.spec
+    assert len(targets["map"]) == 2  # 8 GB at 4 GB per shard
+    write_table(tmp_path / "s.tsv", [["A", "F", url.format(1), url.format(2)]])
+    with pytest.raises(gm.ConfigError, match="r1_bytes"):
+        build(tmp_path, section)
+
+
+def test_reference_url_is_downloaded_and_checked(tmp_path):
+    section = example_section()
+    section["references"]["sim"]["fasta"] = "https://example.org/genome.fa.gz"
+    section["references"]["sim"]["sha256"] = "0" * 64
+    gwf, targets = build(tmp_path, section)
+    ref = targets["reference"][0]
+    assert ref.inputs == {} and "curl" in ref.spec and "sha256sum -c" in ref.spec
+
+
+def test_bad_configurations_are_reported(tmp_path):
+    section = example_section()
+    section["analyses"][0]["reference"] = "nope"
+    with pytest.raises(gm.ConfigError, match="no reference 'nope'"):
+        build(tmp_path, section)
+    section = example_section()
+    section["analyses"][0]["chunksize"] = 5
+    with pytest.raises(gm.ConfigError, match="unknown key 'chunksize'"):
+        build(tmp_path, section)
+    section = example_section()
+    section["analyses"].append(dict(section["analyses"][0]))
+    with pytest.raises(gm.ConfigError, match="unique"):
+        build(tmp_path, section)
+
+
+def test_records_are_written(tmp_path):
+    build(tmp_path)
+    out = tmp_path / "steps/mod"
+    assert (out / "config.yml").exists()
+    assert (out / "provenance.json").exists()
+    history = (out / "provenance-history.jsonl").read_text().splitlines()
+    build(tmp_path)  # unchanged: no new history line
+    assert (out / "provenance-history.jsonl").read_text().splitlines() == history
+
+
+# -- scripts/regions.py and scripts/samples.py ----------------------------
+
+def rows(*spec):
+    return [{"region": c, "chrom": c, "start": s, "end": e, "batch": b,
+             "female_ploidy": f, "male_ploidy": m} for c, s, e, b, f, m in spec]
+
+
+def test_chunks_cut_long_regions_and_group_short_ones():
+    found = REGIONS.chunks(rows(("a", 0, 25, "0", 2, 2), ("b", 0, 5, "0", 2, 2),
+                                ("c", 0, 5, "0", 2, 2), ("d", 0, 10, "0", 2, 2)),
+                           chunk_size=10, segments_per_group=2)
+    assert found == [[("a", 1, 10)], [("a", 11, 20)], [("a", 21, 25)],
+                     [("b", 1, 5), ("c", 1, 5)], [("d", 1, 10)]]
+
+
+def test_calling_sets_and_classes_follow_sex():
+    table = rows(("A", 0, 9, "0", 2, 2), ("X", 0, 9, "1", 2, 1), ("Y", 0, 9, "1", 0, 1))
+    assert set(REGIONS.calling_sets(table, "F")) == {("0", 2), ("1", 2)}
+    assert set(REGIONS.calling_sets(table, "M")) == {("0", 2), ("1", 1)}
+    assert ("1", 0, 1) not in REGIONS.genotyping_classes(table, ["F", "F"])
+    assert ("1", 0, 1) in REGIONS.genotyping_classes(table, ["F", "M"])
+
+
+def test_draft_batches_and_special_contigs():
+    fai = ["c1\t20\t0\t60\t61\n", "c2\t20\t0\t60\t61\n", "x\t5\t0\t60\t61\n"]
+    found = REGIONS.draft(fai, batch_length=30, special={"x": "chrX"})
+    assert [(r["chrom"], r["batch"], r["female_ploidy"], r["male_ploidy"]) for r in found] == \
+        [("c1", "0", 2, 2), ("c2", "0", 2, 2), ("x", "1", 2, 1)]
+
+
+def test_regions_script_matches_build(tmp_path):
+    # the intervals a genotype target writes are the chunk build() counted
+    out = REGIONS.chunks([r for r in REGIONS.read(ROOT / "data/example/regions.tsv")
+                          if r["batch"] == "0"], 20000, 2)
+    assert len(out) == 7
+    with contextlib.redirect_stdout(open(tmp_path / "out", "w")):
+        REGIONS.main(["chunk", str(ROOT / "data/example/regions.tsv"), "0", "2", "2", "6",
+                      "--chunk-size", "20000", "--segments-per-group", "2"])
+    assert (tmp_path / "out").read_text() == "scaffold_3:1-3000\n"
+
+
+def test_regions_table_errors(tmp_path):
+    p = tmp_path / "r.tsv"
+    p.write_text("region\tchrom\tstart\tend\tbatch\tfemale_ploidy\n")
+    with pytest.raises(REGIONS.RegionsError, match="male_ploidy"):
+        REGIONS.read(p)
+    p.write_text("\t".join(REGIONS.COLUMNS) + "\na\ta\t5\t5\t0\t2\t2\n")
+    with pytest.raises(REGIONS.RegionsError, match="less than end"):
+        REGIONS.read(p)
+
+
+def test_sample_table_errors(tmp_path):
+    t = write_table(tmp_path / "s.tsv", [["A", "F", "a1", "a2"], ["A", "M", "b1", "b2"]])
+    with pytest.raises(SAMPLES.SamplesError, match="different sexes"):
+        SAMPLES.read(t)
+    t = write_table(tmp_path / "s.tsv", [["A", "X", "a1", "a2"]])
+    with pytest.raises(SAMPLES.SamplesError, match="sex must be"):
+        SAMPLES.read(t)
+    t = write_table(tmp_path / "s.tsv", [["A", "F", "a1", "a2"]], ("sample", "sex", "r1", "r2"))
+    assert SAMPLES.read(t)["A"]["runs"][0]["r1"] == str(tmp_path / "a1")
+
+
+def test_converters(tmp_path):
+    panel = tmp_path / "t2.txt"
+    cols = ["PDGP_ID", "BAM_FOLDER", "GENETIC_SEX", "RUN_ACCESSION", "R1_OR_R2",
+            "FASTQ_FTP", "FASTQ_BYTES", "FASTQ_MD5"]
+    lines = [cols, ["PD_1", "G", "M", "ERR1", "R1", "ftp.sra.ebi.ac.uk/x_1.fastq.gz", "10", "a" * 32],
+             ["PD_1", "G", "M", "ERR1", "R2", "ftp.sra.ebi.ac.uk/x_2.fastq.gz", "11", "b" * 32],
+             ["PD_2", "H", "F", "ERR2", "R1", "ftp.sra.ebi.ac.uk/y_1.fastq.gz", "1", "c" * 32]]
+    panel.write_text("".join("\t".join(line) + "\n" for line in lines))
+    found = SAMPLES.from_panel(panel, "BAM_FOLDER", "G")
+    assert found == [{"sample": "PD_1", "sex": "M",
+                      "r1": "https://ftp.sra.ebi.ac.uk/x_1.fastq.gz", "r1_md5": "a" * 32,
+                      "r1_bytes": "10", "r2": "https://ftp.sra.ebi.ac.uk/x_2.fastq.gz",
+                      "r2_md5": "b" * 32, "r2_bytes": "11"}]
+    ena = tmp_path / "ena.tsv"
+    ena.write_text("run_accession\tsample_alias\tfastq_ftp\tfastq_md5\tfastq_bytes\n"
+                   "ERR3\tS\tftp.x/E_1.fastq.gz;ftp.x/E_2.fastq.gz\t" + "d" * 32 + ";"
+                   + "e" * 32 + "\t5;6\n")
+    assert SAMPLES.from_ena(ena)[0]["r2"] == "https://ftp.x/E_2.fastq.gz"
+
+
+# -- _gwfmodule (template) -----------------------------------------------
+
+def test_validate_fills_defaults_and_reports_all_errors():
+    schema = {"type": "object", "required": ["a"],
+              "properties": {"a": {"type": "integer", "minimum": 1},
+                             "b": {"type": "string", "default": "x"}},
+              "additionalProperties": False}
+    assert gm.validate({"a": 2}, schema) == {"a": 2, "b": "x"}
+    with pytest.raises(gm.ConfigError) as e:
+        gm.validate({"a": 0, "c": 1}, schema)
+    assert "less than 1" in str(e.value) and "unknown key 'c'" in str(e.value)
+    with pytest.raises(gm.ConfigError, match="expected integer"):
+        gm.validate({"a": True}, schema)
+
+
+def test_write_if_changed(tmp_path):
+    p = tmp_path / "f.txt"
+    assert gm.write_if_changed(p, "a")
+    assert not gm.write_if_changed(p, "a")
+    assert gm.write_if_changed(p, "b")
+
+
+def test_stamp_changes_with_content(tmp_path):
+    gwf = Workflow(working_dir=str(tmp_path))
+    with _nowarn():
+        m = gm.Module(ROOT, gwf, {}, {"type": "object"}, prefix="x", output_dir="out")
+    f = tmp_path / "script.py"
+    f.write_text("print(1)")
+    before = m.stamp(f)
+    f.write_text("print(2)")
+    assert m.stamp(f) != before
+
+
+def test_dirty_repository_is_refused(tmp_path, monkeypatch):
+    monkeypatch.delenv(gm.ALLOW_DIRTY_VAR)
+    state = {"dirty": True, "changes": [" M file.py"]}
+    with pytest.raises(gm.DirtyRepositoryError):
+        gm._check_clean("Module x", state)
+    gm._check_clean("Module x", {"dirty": False, "changes": []})
+
+
+def test_target_name_is_valid():
+    assert gm.target_name("my-mod", "gc", "a b") == "my_mod_gc_a_b"
+    assert gm.target_name("1x") == "_1x"
+
+
+def one_module(tmp_path, **analysis):
+    section = example_section()
+    section["analyses"] = [dict(section["analyses"][0], **analysis)]
+    return {"path": str(ROOT), **section}
+
+
+def test_workflow_from_yaml_with_references(tmp_path):
+    second = one_module(tmp_path, name="b")
+    second["references"] = {"sim": {"fasta": "@first:reference/sim:fasta"}}
+    (tmp_path / "analyses.yml").write_text(yaml.safe_dump({
+        "modules": {"first": one_module(tmp_path, name="a"),
+                    "second": {**second, "output_dir": "steps/second"}}}))
+    with _nowarn():
+        gwf, targets = gm.workflow_from_yaml(tmp_path / "analyses.yml")
+    fasta = targets["first"]["reference"][0].outputs["fasta"]
+    assert targets["second"]["reference"][0].inputs["fasta"] == fasta
+    assert "first_concat_a_1_f0_m1" in gwf.targets and "second_sex_b" in gwf.targets
+
+
+def test_bad_reference_is_reported():
+    with pytest.raises(gm.ConfigError, match="no module"):
+        gm.resolve_refs("@nope:gc", {})
+    assert gm.resolve_refs("@@literal", {}) == "@literal"
+
+
+def test_workflow_from_yaml_with_root(tmp_path):
+    # e.g. a smoke-run configuration in a subfolder (GWF_ANALYSES), whose
+    # paths are relative to the workflow folder
+    (tmp_path / "smoke").mkdir()
+    (tmp_path / "smoke/analyses.yml").write_text(yaml.safe_dump({
+        "modules": {"m": {**one_module(tmp_path), "output_dir": "steps/m"}}}))
+    with _nowarn():
+        gwf, targets = gm.workflow_from_yaml(tmp_path / "smoke/analyses.yml",
+                                             root=tmp_path)
+    assert gwf.working_dir == str(tmp_path)
+    assert (tmp_path / "steps/m/provenance.json").exists()

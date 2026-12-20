@@ -1,0 +1,21 @@
+recalling adapts the read mapping, variant calling and genotyping pipeline
+of the primate diversity panel:
+
+  Pankratov V., Pedersen B. M., et al. A Curated Genome-Scale Nucleotide
+  Diversity Panel of Non-Human Primates. Supplementary code
+  (Primate-Recalling), by Juraj Bergman, Vasili Pankratov and Bjarke M.
+  Pedersen, licensed under CC BY 4.0
+  (https://creativecommons.org/licenses/by/4.0/).
+
+Changes: the gwf workflow was rewritten as a module of the munch-group-tool
+template (real outputs instead of sentinel files, targets known when the
+workflow is defined, fused steps, configuration in analyses.yml and sample
+and regions tables). The tool commands, options and versions, the regions
+table format, the sharding and chunking, the per-region ploidy and the X
+detection method (scripts/sex_check.py, after find_chrX.py) follow the
+original. Differences: read groups are set when the unmapped BAM is made
+rather than per calling batch; HaplotypeCaller reads the whole BAM with
+intervals rather than a subset made with samtools view; GenomicsDB
+workspaces are built and genotyped in one job; all genotyping jobs use the
+panel's GenotypeGVCFs allele limits; Java heaps follow the targets' memory;
+depth per region comes from samtools bedcov.

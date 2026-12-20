@@ -1,0 +1,6 @@
+sample	sex	r1	r2
+F1	F	F1_R1.fastq.gz	F1_R2.fastq.gz
+F2	F	F2_R1.fastq.gz	F2_R2.fastq.gz
+M1	M	M1_R1.fastq.gz	M1_R2.fastq.gz
+M2	M	M2_run1_R1.fastq.gz	M2_run1_R2.fastq.gz
+M2	M	M2_run2_R1.fastq.gz	M2_run2_R2.fastq.gz

@@ -1,0 +1,61 @@
+---
+title: "recalling"
+---
+
+Read mapping, sex-aware variant calling and joint genotyping with GATK as a gwf module
+
+This repository is a [gwf](https://gwf.app/) analysis module. It runs on its
+own, driven by `analyses.yml`, and as a component of a larger gwf project
+that adds it as a git submodule and lists it in its own `analyses.yml`.
+
+## Run it on its own
+
+```{.bash filename="Terminal"}
+git clone https://github.com/munch-group/recalling.git
+cd recalling
+pixi install --frozen          # the workflow definition environment
+pixi run install-envs          # the tool environment the jobs run in
+pixi run gwf config set backend slurm   # on a Slurm cluster
+pixi run gwf run
+pixi run gwf status
+```
+
+`analyses.yml` lists the analyses (see [Configuration](configuration.qmd)),
+and the outputs land in `steps/recalling/` (see
+[Output files](outputs.qmd)). To try it on a laptop, start workers in a
+second terminal with `pixi run gwf -b local workers` and use
+`pixi run gwf -b local run`, or run `pixi run smoke`, which does both.
+
+## How a run goes
+
+The pipeline is the one the primate diversity panel was called with
+(Pankratov, Pedersen et al., *A Curated Genome-Scale Nucleotide Diversity
+Panel of Non-Human Primates*; their code is CC BY 4.0), with the same tool
+versions (GATK 4.4.0.0, Picard 3.1.1, bwa 0.7.17, samtools 1.19.2, BBMap
+39.06), so that new samples are called like the panel's:
+
+1. **Map.** For each reference: download, optional masking, contigs under
+   1 kb dropped, indexes. For each sample: FASTQs (downloaded and
+   md5-checked, or local) to an unmapped BAM, split into shards, adapters
+   marked, mapped with bwa mem and merged with MergeBamAlignment; shards
+   merged, duplicates removed, sorted. Depth per region.
+2. **Check sexes and regions.** Calling needs the ploidy of every region
+   for females and males (the regions table) and every sample's genetic
+   sex. Until the analysis has both, it stops here. The `sex` step writes
+   `sex/samples.tsv` (each sample's X and Y depth relative to the autosomes,
+   and a suggested sex) and `sex/regions.suggested.tsv` (candidate X contigs:
+   low depth in most reported males, normal in most females). Copy the
+   draft regions table (`references/R/regions.draft.tsv`), set the ploidies
+   of X (2/1; pseudoautosomal parts 2/2), Y (0/1) and mitochondria (1/1),
+   and give it as the analysis's `regions`; put the sexes in the sample
+   table.
+3. **Call and genotype.** HaplotypeCaller per sample, batch and ploidy;
+   GenomicsDBImport and GenotypeGVCFs (all sites) per genotyping class and
+   chunk; the chunks sorted into one VCF per class.
+
+Every target and output is known when the workflow is defined, so
+`gwf status` shows the whole run.
+
+## Use it in a project
+
+See [Use as a submodule](submodule.qmd).

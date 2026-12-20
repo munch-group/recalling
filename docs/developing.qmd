@@ -1,0 +1,88 @@
+---
+title: Developing the module
+---
+
+## Layout
+
+| File | Role | Owner |
+|:---|:---|:---|
+| `recalling_workflow.py` | `SCHEMA` and `build()`: the module's targets | you |
+| `scripts/` | the programs the targets run, in the `tool` environment | you |
+| `analyses.yml` | the standalone workflow's configuration | you |
+| `pixi.toml`, `pixi.lock` | environments: `default` (workflow definition, tests), `tool`, `docs` | you, on the template's base |
+| `test/` | unit tests | you |
+| `data/` | small example data, so that CI can run the whole workflow | you |
+| `docs/` | this site | you |
+| `workflow.py`, `_gwfmodule.py`, `tools/smoke-run.sh` | the standalone entry point and shared helpers | template |
+| `.github/workflows/` | CI, docs, template updates | template |
+
+Files owned by the template are replaced by template updates: change them in
+[munch-group-tool](https://github.com/munch-group/munch-group-tool) instead.
+
+## Rules for `recalling_workflow.py`
+
+- Import only the standard library, PyYAML and gwf: the file runs in the
+  parent project's Python. The analysis software belongs in the `tool`
+  environment, and runs through `m.run` in specs.
+- No work at import time, no global state, no mutable default arguments.
+- Describe every configuration key in `SCHEMA`, with defaults where they make
+  sense, and keep the [Configuration](configuration.qmd) page in step.
+- Name targets `m.target_name(step, analysis)` and write only under
+  `m.path(...)`. Return the targets as `{step: [targets]}`.
+- Give every `AnonymousTarget` `working_dir=m.workdir`.
+- Start every spec with `m.stamp(...)` of the scripts and configuration files
+  it reads. Write outputs to a temporary name and move them into place last,
+  so a failed job leaves no output that looks complete.
+- Refer to the module's files with `m.script(name)` and `m.file(path)`.
+
+## Checks
+
+```{.bash filename="Terminal"}
+pixi run test     # schema, build(), helpers
+pixi run smoke    # the whole example workflow with the local backend
+```
+
+CI runs `pixi run test` on every push and pull request, and `pixi run
+smoke` after it (`smoke_in_ci` in `.copier-answers.yml`
+decides; change it with `copier update --data smoke_in_ci=...`). After
+changing `pixi.toml`, run `pixi install --all` and commit `pixi.lock`.
+
+If the example in `analyses.yml` takes too long for a smoke run, write a
+smaller configuration (e.g. `test/smoke/analyses.yml`, with paths relative to
+the module folder) and point the `smoke` task at it in `pixi.toml`:
+`bash tools/smoke-run.sh 1200 test/smoke/analyses.yml`. `workflow.py` reads
+the file named by `GWF_ANALYSES`, so `GWF_ANALYSES=test/smoke/analyses.yml
+gwf status` shows that workflow.
+
+## Releasing
+
+Release a version when the module changes in a way a parent project should
+pick up, and tag it with a semantic version: `v1.0.0`, then `v1.1.0` for new
+features and settings, `v1.0.1` for fixes, `v2.0.0` when a configuration
+that worked before no longer does, or gives different results. Parent
+projects pin the submodule to these tags.
+
+On `main`, with everything committed:
+
+```{.bash filename="Terminal"}
+pixi run release minor --dry-run   # the checks, and the command it would print
+pixi run release minor             # or major, patch, an exact version; --pre for an rc
+```
+
+`tools/release.sh` needs no network or login. It takes the next version from
+the latest local `vX.Y.Z` tag (the version lives only in the tags) and runs
+`pixi run release-check`: in a fresh clone of the commit (with `downloads/`,
+if there is one) it checks that `pixi.lock` is current, runs the unit tests
+and the whole example workflow. Then it tags the commit locally and prints
+one `gh` command. Push `main` if you have not, and run that command anywhere
+you are logged in to GitHub; it does not touch the repository folder. It
+checks that the Tests workflow passed on the commit and creates the GitHub
+release, and with it the tag. The script also prints how to move a parent
+project to the new version. `pixi run release-check` alone runs only the
+local checks.
+
+## Template updates
+
+A weekly workflow opens a pull request when the template has a new release.
+To update by hand: `pixi exec copier update` (with a clean working tree),
+then `pixi install --all`, `pixi run test` and `pixi run smoke`.

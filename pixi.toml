@@ -1,0 +1,58 @@
+# Two kinds of environment:
+#
+# - default: what defining the workflow needs (gwf, pyyaml) plus tests. Keep
+#   it small: as a submodule, the parent project's environment takes this
+#   role, and it must provide gwf and pyyaml too.
+# - tool: the analysis software. Targets run in it via
+#   `pixi run --frozen -e tool`, so it is exactly what pixi.lock records.
+#   Add the module's software under [feature.tool.dependencies].
+#
+# pixi.lock is committed: it is what makes the environments reproducible.
+# After changing this file, run `pixi install --all` and commit both files.
+
+[workspace]
+name = "recalling"
+description = "Read mapping, sex-aware variant calling and joint genotyping with GATK as a gwf module"
+authors = ["Kasper Munch <kaspermunch@birc.au.dk>"]
+channels = ["conda-forge", "bioconda", "gwforg", "munch-group"]
+platforms = ["linux-64"]  # the paper's versions of bwa and gatk4 are built for linux-64 only
+version = "0.1.0"
+
+[dependencies]
+python = "3.13.*"
+gwf = ">=2.1.1,<3"
+pyyaml = ">=6"
+pytest = ">=8"
+
+[tasks]
+test = { cmd = "pytest -q test", description = "Unit tests: schema, build(), helpers" }
+install-envs = { cmd = "python _gwfmodule.py install-envs", description = "Install the tool environments of the modules in analyses.yml" }
+smoke = { cmd = "bash tools/smoke-run.sh", env = { GWF_ALLOW_DIRTY = "1" }, description = "Run the example workflow with the local backend" }
+release-check = { cmd = "bash tools/release-check.sh", description = "Before a release: clean tree, current pixi.lock, unit tests and the example workflow, in a fresh clone" }
+release = { cmd = "bash tools/release.sh", description = "Release a version: checks, then a GitHub release and tag (pixi run release minor; see tools/release.sh --help)" }
+
+[feature.tool.dependencies]
+# The analysis software, pinned by pixi.lock: the versions the primate
+# diversity panel was called with (Primate-Recalling env.yaml), so that new
+# samples are called like the panel's. Change them only on purpose.
+gatk4 = "==4.4.0.0"
+picard = "==3.1.1"
+bwa = "==0.7.17"
+samtools = "==1.19.2"
+bcftools = "==1.19"
+htslib = "==1.19.1"
+bbmap = "==39.06"
+bedtools = "==2.31.1"
+openjdk = "17.*"
+curl = "*"
+python = "3.12.*"  # for scripts/, as in the paper's environment
+
+[feature.docs.dependencies]
+quarto = ">=1.7,<2"
+
+[feature.docs.tasks]
+docs = { cmd = "quarto render docs", description = "Render the documentation site" }
+
+[environments]
+tool = { features = ["tool"], no-default-feature = true }
+docs = { features = ["docs"], no-default-feature = true }

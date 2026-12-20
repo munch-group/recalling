@@ -1,0 +1,28 @@
+project:
+  type: website
+  output-dir: _build
+
+website:
+  title: "recalling"
+  page-navigation: true
+  navbar:
+    right:
+      - icon: github
+        href: https://github.com/munch-group/recalling/
+  sidebar:
+    - style: floating
+      contents:
+        - index.qmd
+        - configuration.qmd
+        - outputs.qmd
+        - submodule.qmd
+        - reproducibility.qmd
+        - developing.qmd
+
+format:
+  html:
+    theme:
+      light: cosmo
+      dark: darkly
+    respect-user-color-scheme: true
+    toc: true

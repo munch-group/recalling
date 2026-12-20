@@ -1,0 +1,50 @@
+name: Render and Publish
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# quarto publish pushes the rendered site to the gh-pages branch.
+permissions:
+  contents: write
+
+jobs:
+  build-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          locked: true
+          cache: true
+          environments: docs
+          activate-environment: docs  # puts quarto on PATH for the publish action
+
+      - name: Render the docs
+        run: pixi run -e docs docs
+
+      # quarto publish in CI needs the branch to exist: on the first run,
+      # create it empty.
+      - name: Create the gh-pages branch
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          if ! git ls-remote --exit-code --heads origin gh-pages >/dev/null; then
+            tree=$(git hash-object -w -t tree /dev/null)
+            commit=$(git commit-tree "$tree" -m "Create gh-pages for the documentation site")
+            git push origin "$commit:refs/heads/gh-pages"
+          fi
+
+      - name: Publish to GitHub Pages
+        uses: quarto-dev/quarto-actions/publish@v2
+        with:
+          target: gh-pages
+          path: docs
+          render: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
