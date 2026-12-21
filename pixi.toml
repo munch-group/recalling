@@ -16,7 +16,7 @@ description = "Read mapping, sex-aware variant calling and joint genotyping with
 authors = ["Kasper Munch <kaspermunch@birc.au.dk>"]
 channels = ["conda-forge", "bioconda", "gwforg", "munch-group"]
 platforms = ["linux-64"]  # the paper's versions of bwa and gatk4 are built for linux-64 only
-version = "0.1.0"
+version = "0.1.0"  # the released version: set by `pixi run release`, do not edit
 
 [dependencies]
 python = "3.13.*"
@@ -29,7 +29,7 @@ test = { cmd = "pytest -q test", description = "Unit tests: schema, build(), hel
 install-envs = { cmd = "python _gwfmodule.py install-envs", description = "Install the tool environments of the modules in analyses.yml" }
 smoke = { cmd = "bash tools/smoke-run.sh 2400", env = { GWF_ALLOW_DIRTY = "1" }, description = "Run the example workflow with the local backend (about 20 minutes: 52 targets, each starting Java)" }
 release-check = { cmd = "bash tools/release-check.sh", description = "Before a release: clean tree, current pixi.lock, unit tests and the example workflow, in a fresh clone" }
-release = { cmd = "bash tools/release.sh", description = "Release a version: checks, then a GitHub release and tag (pixi run release minor; see tools/release.sh --help)" }
+release = { cmd = "bash tools/release.sh", description = "Release a version: checks, then commits it in pixi.toml; pushing main makes CI tag and release it (pixi run release minor; see tools/release.sh --help)" }
 
 [feature.tool.dependencies]
 # The analysis software, pinned by pixi.lock: the versions the primate

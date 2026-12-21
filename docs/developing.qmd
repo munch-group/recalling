@@ -65,21 +65,25 @@ projects pin the submodule to these tags.
 On `main`, with everything committed:
 
 ```{.bash filename="Terminal"}
-pixi run release minor --dry-run   # the checks, and the command it would print
+pixi run release minor --dry-run   # the checks, and the version it would release
 pixi run release minor             # or major, patch, an exact version; --pre for an rc
+walls push main                    # or git push
 ```
 
 `tools/release.sh` needs no network or login. It takes the next version from
-the latest local `vX.Y.Z` tag (the version lives only in the tags) and runs
-`pixi run release-check`: in a fresh clone of the commit (with `downloads/`,
-if there is one) it checks that `pixi.lock` is current, runs the unit tests
-and the whole example workflow. Then it tags the commit locally and prints
-one `gh` command. Push `main` if you have not, and run that command anywhere
-you are logged in to GitHub; it does not touch the repository folder. It
-checks that the Tests workflow passed on the commit and creates the GitHub
-release, and with it the tag. The script also prints how to move a parent
-project to the new version. `pixi run release-check` alone runs only the
-local checks.
+the `version` in `pixi.toml` (or the latest local `vX.Y.Z` tag, if newer)
+and runs `pixi run release-check`: in a fresh clone of the commit (with
+`downloads/`, if there is one) it checks that `pixi.lock` is current, runs
+the unit tests and the whole example workflow. Then it commits the new
+version in `pixi.toml` as "Release vX.Y.Z", and prints how to move a parent
+project to it.
+
+Pushing `main` does the rest. The Tests workflow's release job runs after
+the tests pass on `main`; if the version in `pixi.toml` is newer than every
+release, `tools/publish-release.sh` creates the tag and the GitHub release
+on the commit pushed. Otherwise it does nothing, so a failed test only
+delays the release to the next push that passes. `pixi run release-check`
+alone runs only the local checks.
 
 ## Template updates
 

@@ -33,3 +33,23 @@ jobs:
 
       - name: Run the example workflow
         run: pixi run smoke
+
+
+  release:
+    # `pixi run release` commits a new version in pixi.toml. Once the tests
+    # pass on main, this tags and releases it (tools/publish-release.sh does
+    # nothing when the version is released already).
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write  # to create the tag and the release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # the tags, to compare versions
+
+      - name: Release the version in pixi.toml, if it is new
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tools/publish-release.sh "$(sed -n 's/^version *= *"\([^"]*\)".*/\1/p' pixi.toml | head -1)"

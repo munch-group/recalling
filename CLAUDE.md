@@ -70,10 +70,11 @@ Kasper does that. Give the commands instead.
     pixi run smoke           # whole example workflow, local backend
     pixi run release-check   # both, in a fresh clone; before tagging
 
-CI runs the unit tests and the smoke run. Releases are tags (vX.Y.Z) that Kasper makes with `pixi run release
-<major|minor|patch>`: tools/release.sh runs release-check, tags locally and
-prints a gh command (run outside the repository folder) that creates the
-GitHub release.
+CI runs the unit tests and the smoke run. Releases are tags (vX.Y.Z). Kasper runs `pixi run release
+<major|minor|patch>`: tools/release.sh runs release-check and commits the
+new version in pixi.toml ("Release vX.Y.Z"; never edit that line by hand).
+When main is pushed, the Tests workflow's release job
+(tools/publish-release.sh) tags and releases it once the tests pass.
 
 A module whose example is too slow for a smoke run gives the smoke task a
 smaller configuration: `tools/smoke-run.sh <timeout> <config>`, which sets
