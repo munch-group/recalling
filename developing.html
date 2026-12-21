@@ -84,9 +84,9 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <link href="site_libs/quarto-html/quarto-syntax-highlighting-63b5708e65d6cd79cd7618c58d0c21e7.css" rel="stylesheet" class="quarto-color-scheme-extra" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-eda6d349c1577040fd99b649042f7ccb.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
-<link href="site_libs/bootstrap/bootstrap-dark-9e64b39255f63df88307ea218a11abe6.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
-<link href="site_libs/bootstrap/bootstrap-eda6d349c1577040fd99b649042f7ccb.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-294c318918178e6644cc5b7826cf49fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-dark-67de81e92973872f83744183e72ec281.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme quarto-color-alternate" id="quarto-bootstrap" data-mode="dark">
+<link href="site_libs/bootstrap/bootstrap-294c318918178e6644cc5b7826cf49fd.min.css" rel="stylesheet" append-hash="true" class="quarto-color-scheme-extra" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -518,10 +518,12 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <div class="code-with-filename-file">
 <pre><strong>Terminal</strong></pre>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2" data-filename="Terminal"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">pixi</span> run release minor <span class="at">--dry-run</span>   <span class="co"># the checks, and the command it would print</span></span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="ex">pixi</span> run release minor             <span class="co"># or major, patch, an exact version; --pre for an rc</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2" data-filename="Terminal"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="ex">pixi</span> run release minor <span class="at">--dry-run</span>   <span class="co"># the checks, and the version it would release</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="ex">pixi</span> run release minor             <span class="co"># or major, patch, an exact version; --pre for an rc</span></span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="ex">walls</span> push main                    <span class="co"># or git push</span></span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<p><code>tools/release.sh</code> needs no network or login. It takes the next version from the latest local <code>vX.Y.Z</code> tag (the version lives only in the tags) and runs <code>pixi run release-check</code>: in a fresh clone of the commit (with <code>downloads/</code>, if there is one) it checks that <code>pixi.lock</code> is current, runs the unit tests and the whole example workflow. Then it tags the commit locally and prints one <code>gh</code> command. Push <code>main</code> if you have not, and run that command anywhere you are logged in to GitHub; it does not touch the repository folder. It checks that the Tests workflow passed on the commit and creates the GitHub release, and with it the tag. The script also prints how to move a parent project to the new version. <code>pixi run release-check</code> alone runs only the local checks.</p>
+<p><code>tools/release.sh</code> needs no network or login. It takes the next version from the <code>version</code> in <code>pixi.toml</code> (or the latest local <code>vX.Y.Z</code> tag, if newer) and runs <code>pixi run release-check</code>: in a fresh clone of the commit (with <code>downloads/</code>, if there is one) it checks that <code>pixi.lock</code> is current, runs the unit tests and the whole example workflow. Then it commits the new version in <code>pixi.toml</code> as “Release vX.Y.Z”, and prints how to move a parent project to it.</p>
+<p>Pushing <code>main</code> does the rest. The Tests workflow’s release job runs after the tests pass on <code>main</code>; if the version in <code>pixi.toml</code> is newer than every release, <code>tools/publish-release.sh</code> creates the tag and the GitHub release on the commit pushed. Otherwise it does nothing, so a failed test only delays the release to the next push that passes. <code>pixi run release-check</code> alone runs only the local checks.</p>
 </section>
 <section id="template-updates" class="level2">
 <h2 class="anchored" data-anchor-id="template-updates">Template updates</h2>

@@ -1,5 +1,105 @@
 [
   {
+    "objectID": "index.html",
+    "href": "index.html",
+    "title": "recalling",
+    "section": "",
+    "text": "Read mapping, sex-aware variant calling and joint genotyping with GATK as a gwf module\nThis repository is a gwf analysis module. It runs on its own, driven by analyses.yml, and as a component of a larger gwf project that adds it as a git submodule and lists it in its own analyses.yml.",
+    "crumbs": [
+      "recalling"
+    ]
+  },
+  {
+    "objectID": "index.html#run-it-on-its-own",
+    "href": "index.html#run-it-on-its-own",
+    "title": "recalling",
+    "section": "Run it on its own",
+    "text": "Run it on its own\n\n\nTerminal\n\ngit clone https://github.com/munch-group/recalling.git\ncd recalling\npixi install --frozen          # the workflow definition environment\npixi run install-envs          # the tool environment the jobs run in\npixi run gwf config set backend slurm   # on a Slurm cluster\npixi run gwf run\npixi run gwf status\n\nanalyses.yml lists the analyses (see Configuration), and the outputs land in steps/recalling/ (see Output files). To try it on a laptop, start workers in a second terminal with pixi run gwf -b local workers and use pixi run gwf -b local run, or run pixi run smoke, which does both.",
+    "crumbs": [
+      "recalling"
+    ]
+  },
+  {
+    "objectID": "index.html#how-a-run-goes",
+    "href": "index.html#how-a-run-goes",
+    "title": "recalling",
+    "section": "How a run goes",
+    "text": "How a run goes\nThe pipeline is the one the primate diversity panel was called with (Pankratov, Pedersen et al., A Curated Genome-Scale Nucleotide Diversity Panel of Non-Human Primates; their code is CC BY 4.0), with the same tool versions (GATK 4.4.0.0, Picard 3.1.1, bwa 0.7.17, samtools 1.19.2, BBMap 39.06), so that new samples are called like the panel’s:\n\nMap. For each reference: download, optional masking, contigs under 1 kb dropped, indexes. For each sample: FASTQs (downloaded and md5-checked, or local) to an unmapped BAM, split into shards, adapters marked, mapped with bwa mem and merged with MergeBamAlignment; shards merged, duplicates removed, sorted. Depth per region.\nCheck sexes and regions. Calling needs the ploidy of every region for females and males (the regions table) and every sample’s genetic sex. Until the analysis has both, it stops here. The sex step writes sex/samples.tsv (each sample’s X and Y depth relative to the autosomes, and a suggested sex) and sex/regions.suggested.tsv (candidate X contigs: low depth in most reported males, normal in most females). Copy the draft regions table (references/R/regions.draft.tsv), set the ploidies of X (2/1; pseudoautosomal parts 2/2), Y (0/1) and mitochondria (1/1), and give it as the analysis’s regions; put the sexes in the sample table.\nCall and genotype. HaplotypeCaller per sample, batch and ploidy; GenomicsDBImport and GenotypeGVCFs (all sites) per genotyping class and chunk; the chunks sorted into one VCF per class.\n\nEvery target and output is known when the workflow is defined, so gwf status shows the whole run.",
+    "crumbs": [
+      "recalling"
+    ]
+  },
+  {
+    "objectID": "index.html#use-it-in-a-project",
+    "href": "index.html#use-it-in-a-project",
+    "title": "recalling",
+    "section": "Use it in a project",
+    "text": "Use it in a project\nSee Use as a submodule.",
+    "crumbs": [
+      "recalling"
+    ]
+  },
+  {
+    "objectID": "reproducibility.html",
+    "href": "reproducibility.html",
+    "title": "Reproducibility",
+    "section": "",
+    "text": "A result is reproducible when the commit of the project that produced it determines everything that went into it. The module template makes that so by keeping each of these fixed and recorded:",
+    "crumbs": [
+      "Reproducibility"
+    ]
+  },
+  {
+    "objectID": "reproducibility.html#uncommitted-changes",
+    "href": "reproducibility.html#uncommitted-changes",
+    "title": "Reproducibility",
+    "section": "Uncommitted changes",
+    "text": "Uncommitted changes\nDefining the workflow (any gwf command) fails when the module or the project has uncommitted changes, including untracked files that are not ignored. Set GWF_ALLOW_DIRTY=1 while developing; provenance.json then records the changes. Outputs (steps/), gwf’s state (.gwf/) and pixi’s environments (.pixi/) must be ignored by .gitignore. Changes to .gwfconf.json are not counted: it holds gwf’s runtime settings.",
+    "crumbs": [
+      "Reproducibility"
+    ]
+  },
+  {
+    "objectID": "reproducibility.html#when-targets-rerun",
+    "href": "reproducibility.html#when-targets-rerun",
+    "title": "Reproducibility",
+    "section": "When targets rerun",
+    "text": "When targets rerun\ngwf reruns a target when an input is newer than an output, and, with spec hashes on (use_spec_hashes in .gwfconf.json), when its spec text changes. The module makes everything that matters part of the spec:\n\nparameters are on the command line in the spec;\nevery spec starts with comments holding the sha256 of the module’s pixi.lock and of the scripts and configuration files it reads (m.stamp(...)), so changing a script reruns the targets that use it, and changing the environment reruns everything that runs in it;\nspecs hold no absolute paths: paths are relative to the workflow’s folder, and pixi is found when the job runs. Moving or cloning the project elsewhere therefore reruns nothing. pixi environments cannot move with it: after moving a project, delete its .pixi/ folders (find . -name .pixi -type d -prune -exec rm -rf {} +) and run pixi install --frozen and pixi run install-envs, which recreate the same environments.",
+    "crumbs": [
+      "Reproducibility"
+    ]
+  },
+  {
+    "objectID": "reproducibility.html#software",
+    "href": "reproducibility.html#software",
+    "title": "Reproducibility",
+    "section": "Software",
+    "text": "Software\nThe tool environment holds the analysis software; the default environment holds only what defining the workflow needs. Software that is not on conda-forge or bioconda goes into the munch-group conda channel, rather than being run from a path on the cluster.\nInstall the tool environments before submitting jobs (pixi run install-envs), so that jobs do not all install them at once.",
+    "crumbs": [
+      "Reproducibility"
+    ]
+  },
+  {
+    "objectID": "reproducibility.html#data",
+    "href": "reproducibility.html#data",
+    "title": "Reproducibility",
+    "section": "Data",
+    "text": "Data\nDownload external data in a target that checks the file against a known sha256, from a versioned source (a Zenodo DOI, a release of a database), over https:\ndef download(m, url, sha256, output):\n    spec = f\"\"\"\nset -euo pipefail\ncurl -fsSL -o {output}.tmp {url}\necho \"{sha256}  {output}.tmp\" | sha256sum -c -\nmv {output}.tmp {output}\n\"\"\"\n    return AnonymousTarget(inputs=[], outputs=[output], spec=spec,\n                           working_dir=m.workdir)",
+    "crumbs": [
+      "Reproducibility"
+    ]
+  },
+  {
+    "objectID": "reproducibility.html#releasing",
+    "href": "reproducibility.html#releasing",
+    "title": "Reproducibility",
+    "section": "Releasing",
+    "text": "Releasing\nTag module releases with semantic versions (v1.2.0). When a paper or report is finished, tag the parent project and archive it (e.g. on Zenodo, with its submodules); the tag then pins every module, lock file and configuration.",
+    "crumbs": [
+      "Reproducibility"
+    ]
+  },
+  {
     "objectID": "configuration.html",
     "href": "configuration.html",
     "title": "Configuration",
@@ -80,126 +180,6 @@
     ]
   },
   {
-    "objectID": "reproducibility.html",
-    "href": "reproducibility.html",
-    "title": "Reproducibility",
-    "section": "",
-    "text": "A result is reproducible when the commit of the project that produced it determines everything that went into it. The module template makes that so by keeping each of these fixed and recorded:",
-    "crumbs": [
-      "Reproducibility"
-    ]
-  },
-  {
-    "objectID": "reproducibility.html#uncommitted-changes",
-    "href": "reproducibility.html#uncommitted-changes",
-    "title": "Reproducibility",
-    "section": "Uncommitted changes",
-    "text": "Uncommitted changes\nDefining the workflow (any gwf command) fails when the module or the project has uncommitted changes, including untracked files that are not ignored. Set GWF_ALLOW_DIRTY=1 while developing; provenance.json then records the changes. Outputs (steps/), gwf’s state (.gwf/) and pixi’s environments (.pixi/) must be ignored by .gitignore. Changes to .gwfconf.json are not counted: it holds gwf’s runtime settings.",
-    "crumbs": [
-      "Reproducibility"
-    ]
-  },
-  {
-    "objectID": "reproducibility.html#when-targets-rerun",
-    "href": "reproducibility.html#when-targets-rerun",
-    "title": "Reproducibility",
-    "section": "When targets rerun",
-    "text": "When targets rerun\ngwf reruns a target when an input is newer than an output, and, with spec hashes on (use_spec_hashes in .gwfconf.json), when its spec text changes. The module makes everything that matters part of the spec:\n\nparameters are on the command line in the spec;\nevery spec starts with comments holding the sha256 of the module’s pixi.lock and of the scripts and configuration files it reads (m.stamp(...)), so changing a script reruns the targets that use it, and changing the environment reruns everything that runs in it;\nspecs hold no absolute paths: paths are relative to the workflow’s folder, and pixi is found when the job runs. Moving or cloning the project elsewhere therefore reruns nothing. pixi environments cannot move with it: after moving a project, delete its .pixi/ folders (find . -name .pixi -type d -prune -exec rm -rf {} +) and run pixi install --frozen and pixi run install-envs, which recreate the same environments.",
-    "crumbs": [
-      "Reproducibility"
-    ]
-  },
-  {
-    "objectID": "reproducibility.html#software",
-    "href": "reproducibility.html#software",
-    "title": "Reproducibility",
-    "section": "Software",
-    "text": "Software\nThe tool environment holds the analysis software; the default environment holds only what defining the workflow needs. Software that is not on conda-forge or bioconda goes into the munch-group conda channel, rather than being run from a path on the cluster.\nInstall the tool environments before submitting jobs (pixi run install-envs), so that jobs do not all install them at once.",
-    "crumbs": [
-      "Reproducibility"
-    ]
-  },
-  {
-    "objectID": "reproducibility.html#data",
-    "href": "reproducibility.html#data",
-    "title": "Reproducibility",
-    "section": "Data",
-    "text": "Data\nDownload external data in a target that checks the file against a known sha256, from a versioned source (a Zenodo DOI, a release of a database), over https:\ndef download(m, url, sha256, output):\n    spec = f\"\"\"\nset -euo pipefail\ncurl -fsSL -o {output}.tmp {url}\necho \"{sha256}  {output}.tmp\" | sha256sum -c -\nmv {output}.tmp {output}\n\"\"\"\n    return AnonymousTarget(inputs=[], outputs=[output], spec=spec,\n                           working_dir=m.workdir)",
-    "crumbs": [
-      "Reproducibility"
-    ]
-  },
-  {
-    "objectID": "reproducibility.html#releasing",
-    "href": "reproducibility.html#releasing",
-    "title": "Reproducibility",
-    "section": "Releasing",
-    "text": "Releasing\nTag module releases with semantic versions (v1.2.0). When a paper or report is finished, tag the parent project and archive it (e.g. on Zenodo, with its submodules); the tag then pins every module, lock file and configuration.",
-    "crumbs": [
-      "Reproducibility"
-    ]
-  },
-  {
-    "objectID": "developing.html",
-    "href": "developing.html",
-    "title": "Developing the module",
-    "section": "",
-    "text": "File\nRole\nOwner\n\n\n\n\nrecalling_workflow.py\nSCHEMA and build(): the module’s targets\nyou\n\n\nscripts/\nthe programs the targets run, in the tool environment\nyou\n\n\nanalyses.yml\nthe standalone workflow’s configuration\nyou\n\n\npixi.toml, pixi.lock\nenvironments: default (workflow definition, tests), tool, docs\nyou, on the template’s base\n\n\ntest/\nunit tests\nyou\n\n\ndata/\nsmall example data, so that CI can run the whole workflow\nyou\n\n\ndocs/\nthis site\nyou\n\n\nworkflow.py, _gwfmodule.py, tools/smoke-run.sh\nthe standalone entry point and shared helpers\ntemplate\n\n\n.github/workflows/\nCI, docs, template updates\ntemplate\n\n\n\nFiles owned by the template are replaced by template updates: change them in munch-group-tool instead.",
-    "crumbs": [
-      "Developing the module"
-    ]
-  },
-  {
-    "objectID": "developing.html#layout",
-    "href": "developing.html#layout",
-    "title": "Developing the module",
-    "section": "",
-    "text": "File\nRole\nOwner\n\n\n\n\nrecalling_workflow.py\nSCHEMA and build(): the module’s targets\nyou\n\n\nscripts/\nthe programs the targets run, in the tool environment\nyou\n\n\nanalyses.yml\nthe standalone workflow’s configuration\nyou\n\n\npixi.toml, pixi.lock\nenvironments: default (workflow definition, tests), tool, docs\nyou, on the template’s base\n\n\ntest/\nunit tests\nyou\n\n\ndata/\nsmall example data, so that CI can run the whole workflow\nyou\n\n\ndocs/\nthis site\nyou\n\n\nworkflow.py, _gwfmodule.py, tools/smoke-run.sh\nthe standalone entry point and shared helpers\ntemplate\n\n\n.github/workflows/\nCI, docs, template updates\ntemplate\n\n\n\nFiles owned by the template are replaced by template updates: change them in munch-group-tool instead.",
-    "crumbs": [
-      "Developing the module"
-    ]
-  },
-  {
-    "objectID": "developing.html#rules-for-recalling_workflow.py",
-    "href": "developing.html#rules-for-recalling_workflow.py",
-    "title": "Developing the module",
-    "section": "Rules for recalling_workflow.py",
-    "text": "Rules for recalling_workflow.py\n\nImport only the standard library, PyYAML and gwf: the file runs in the parent project’s Python. The analysis software belongs in the tool environment, and runs through m.run in specs.\nNo work at import time, no global state, no mutable default arguments.\nDescribe every configuration key in SCHEMA, with defaults where they make sense, and keep the Configuration page in step.\nName targets m.target_name(step, analysis) and write only under m.path(...). Return the targets as {step: [targets]}.\nGive every AnonymousTarget working_dir=m.workdir.\nStart every spec with m.stamp(...) of the scripts and configuration files it reads. Write outputs to a temporary name and move them into place last, so a failed job leaves no output that looks complete.\nRefer to the module’s files with m.script(name) and m.file(path).",
-    "crumbs": [
-      "Developing the module"
-    ]
-  },
-  {
-    "objectID": "developing.html#checks",
-    "href": "developing.html#checks",
-    "title": "Developing the module",
-    "section": "Checks",
-    "text": "Checks\n\n\nTerminal\n\npixi run test     # schema, build(), helpers\npixi run smoke    # the whole example workflow with the local backend\n\nCI runs pixi run test on every push and pull request, and pixi run smoke after it (smoke_in_ci in .copier-answers.yml decides; change it with copier update --data smoke_in_ci=...). After changing pixi.toml, run pixi install --all and commit pixi.lock.\nIf the example in analyses.yml takes too long for a smoke run, write a smaller configuration (e.g. test/smoke/analyses.yml, with paths relative to the module folder) and point the smoke task at it in pixi.toml: bash tools/smoke-run.sh 1200 test/smoke/analyses.yml. workflow.py reads the file named by GWF_ANALYSES, so GWF_ANALYSES=test/smoke/analyses.yml gwf status shows that workflow.",
-    "crumbs": [
-      "Developing the module"
-    ]
-  },
-  {
-    "objectID": "developing.html#releasing",
-    "href": "developing.html#releasing",
-    "title": "Developing the module",
-    "section": "Releasing",
-    "text": "Releasing\nRelease a version when the module changes in a way a parent project should pick up, and tag it with a semantic version: v1.0.0, then v1.1.0 for new features and settings, v1.0.1 for fixes, v2.0.0 when a configuration that worked before no longer does, or gives different results. Parent projects pin the submodule to these tags.\nOn main, with everything committed:\n\n\nTerminal\n\npixi run release minor --dry-run   # the checks, and the command it would print\npixi run release minor             # or major, patch, an exact version; --pre for an rc\n\ntools/release.sh needs no network or login. It takes the next version from the latest local vX.Y.Z tag (the version lives only in the tags) and runs pixi run release-check: in a fresh clone of the commit (with downloads/, if there is one) it checks that pixi.lock is current, runs the unit tests and the whole example workflow. Then it tags the commit locally and prints one gh command. Push main if you have not, and run that command anywhere you are logged in to GitHub; it does not touch the repository folder. It checks that the Tests workflow passed on the commit and creates the GitHub release, and with it the tag. The script also prints how to move a parent project to the new version. pixi run release-check alone runs only the local checks.",
-    "crumbs": [
-      "Developing the module"
-    ]
-  },
-  {
-    "objectID": "developing.html#template-updates",
-    "href": "developing.html#template-updates",
-    "title": "Developing the module",
-    "section": "Template updates",
-    "text": "Template updates\nA weekly workflow opens a pull request when the template has a new release. To update by hand: pixi exec copier update (with a clean working tree), then pixi install --all, pixi run test and pixi run smoke.",
-    "crumbs": [
-      "Developing the module"
-    ]
-  },
-  {
     "objectID": "outputs.html",
     "href": "outputs.html",
     "title": "Output files",
@@ -270,43 +250,63 @@
     ]
   },
   {
-    "objectID": "index.html",
-    "href": "index.html",
-    "title": "recalling",
+    "objectID": "developing.html",
+    "href": "developing.html",
+    "title": "Developing the module",
     "section": "",
-    "text": "Read mapping, sex-aware variant calling and joint genotyping with GATK as a gwf module\nThis repository is a gwf analysis module. It runs on its own, driven by analyses.yml, and as a component of a larger gwf project that adds it as a git submodule and lists it in its own analyses.yml.",
+    "text": "File\nRole\nOwner\n\n\n\n\nrecalling_workflow.py\nSCHEMA and build(): the module’s targets\nyou\n\n\nscripts/\nthe programs the targets run, in the tool environment\nyou\n\n\nanalyses.yml\nthe standalone workflow’s configuration\nyou\n\n\npixi.toml, pixi.lock\nenvironments: default (workflow definition, tests), tool, docs\nyou, on the template’s base\n\n\ntest/\nunit tests\nyou\n\n\ndata/\nsmall example data, so that CI can run the whole workflow\nyou\n\n\ndocs/\nthis site\nyou\n\n\nworkflow.py, _gwfmodule.py, tools/smoke-run.sh\nthe standalone entry point and shared helpers\ntemplate\n\n\n.github/workflows/\nCI, docs, template updates\ntemplate\n\n\n\nFiles owned by the template are replaced by template updates: change them in munch-group-tool instead.",
     "crumbs": [
-      "recalling"
+      "Developing the module"
     ]
   },
   {
-    "objectID": "index.html#run-it-on-its-own",
-    "href": "index.html#run-it-on-its-own",
-    "title": "recalling",
-    "section": "Run it on its own",
-    "text": "Run it on its own\n\n\nTerminal\n\ngit clone https://github.com/munch-group/recalling.git\ncd recalling\npixi install --frozen          # the workflow definition environment\npixi run install-envs          # the tool environment the jobs run in\npixi run gwf config set backend slurm   # on a Slurm cluster\npixi run gwf run\npixi run gwf status\n\nanalyses.yml lists the analyses (see Configuration), and the outputs land in steps/recalling/ (see Output files). To try it on a laptop, start workers in a second terminal with pixi run gwf -b local workers and use pixi run gwf -b local run, or run pixi run smoke, which does both.",
+    "objectID": "developing.html#layout",
+    "href": "developing.html#layout",
+    "title": "Developing the module",
+    "section": "",
+    "text": "File\nRole\nOwner\n\n\n\n\nrecalling_workflow.py\nSCHEMA and build(): the module’s targets\nyou\n\n\nscripts/\nthe programs the targets run, in the tool environment\nyou\n\n\nanalyses.yml\nthe standalone workflow’s configuration\nyou\n\n\npixi.toml, pixi.lock\nenvironments: default (workflow definition, tests), tool, docs\nyou, on the template’s base\n\n\ntest/\nunit tests\nyou\n\n\ndata/\nsmall example data, so that CI can run the whole workflow\nyou\n\n\ndocs/\nthis site\nyou\n\n\nworkflow.py, _gwfmodule.py, tools/smoke-run.sh\nthe standalone entry point and shared helpers\ntemplate\n\n\n.github/workflows/\nCI, docs, template updates\ntemplate\n\n\n\nFiles owned by the template are replaced by template updates: change them in munch-group-tool instead.",
     "crumbs": [
-      "recalling"
+      "Developing the module"
     ]
   },
   {
-    "objectID": "index.html#how-a-run-goes",
-    "href": "index.html#how-a-run-goes",
-    "title": "recalling",
-    "section": "How a run goes",
-    "text": "How a run goes\nThe pipeline is the one the primate diversity panel was called with (Pankratov, Pedersen et al., A Curated Genome-Scale Nucleotide Diversity Panel of Non-Human Primates; their code is CC BY 4.0), with the same tool versions (GATK 4.4.0.0, Picard 3.1.1, bwa 0.7.17, samtools 1.19.2, BBMap 39.06), so that new samples are called like the panel’s:\n\nMap. For each reference: download, optional masking, contigs under 1 kb dropped, indexes. For each sample: FASTQs (downloaded and md5-checked, or local) to an unmapped BAM, split into shards, adapters marked, mapped with bwa mem and merged with MergeBamAlignment; shards merged, duplicates removed, sorted. Depth per region.\nCheck sexes and regions. Calling needs the ploidy of every region for females and males (the regions table) and every sample’s genetic sex. Until the analysis has both, it stops here. The sex step writes sex/samples.tsv (each sample’s X and Y depth relative to the autosomes, and a suggested sex) and sex/regions.suggested.tsv (candidate X contigs: low depth in most reported males, normal in most females). Copy the draft regions table (references/R/regions.draft.tsv), set the ploidies of X (2/1; pseudoautosomal parts 2/2), Y (0/1) and mitochondria (1/1), and give it as the analysis’s regions; put the sexes in the sample table.\nCall and genotype. HaplotypeCaller per sample, batch and ploidy; GenomicsDBImport and GenotypeGVCFs (all sites) per genotyping class and chunk; the chunks sorted into one VCF per class.\n\nEvery target and output is known when the workflow is defined, so gwf status shows the whole run.",
+    "objectID": "developing.html#rules-for-recalling_workflow.py",
+    "href": "developing.html#rules-for-recalling_workflow.py",
+    "title": "Developing the module",
+    "section": "Rules for recalling_workflow.py",
+    "text": "Rules for recalling_workflow.py\n\nImport only the standard library, PyYAML and gwf: the file runs in the parent project’s Python. The analysis software belongs in the tool environment, and runs through m.run in specs.\nNo work at import time, no global state, no mutable default arguments.\nDescribe every configuration key in SCHEMA, with defaults where they make sense, and keep the Configuration page in step.\nName targets m.target_name(step, analysis) and write only under m.path(...). Return the targets as {step: [targets]}.\nGive every AnonymousTarget working_dir=m.workdir.\nStart every spec with m.stamp(...) of the scripts and configuration files it reads. Write outputs to a temporary name and move them into place last, so a failed job leaves no output that looks complete.\nRefer to the module’s files with m.script(name) and m.file(path).",
     "crumbs": [
-      "recalling"
+      "Developing the module"
     ]
   },
   {
-    "objectID": "index.html#use-it-in-a-project",
-    "href": "index.html#use-it-in-a-project",
-    "title": "recalling",
-    "section": "Use it in a project",
-    "text": "Use it in a project\nSee Use as a submodule.",
+    "objectID": "developing.html#checks",
+    "href": "developing.html#checks",
+    "title": "Developing the module",
+    "section": "Checks",
+    "text": "Checks\n\n\nTerminal\n\npixi run test     # schema, build(), helpers\npixi run smoke    # the whole example workflow with the local backend\n\nCI runs pixi run test on every push and pull request, and pixi run smoke after it (smoke_in_ci in .copier-answers.yml decides; change it with copier update --data smoke_in_ci=...). After changing pixi.toml, run pixi install --all and commit pixi.lock.\nIf the example in analyses.yml takes too long for a smoke run, write a smaller configuration (e.g. test/smoke/analyses.yml, with paths relative to the module folder) and point the smoke task at it in pixi.toml: bash tools/smoke-run.sh 1200 test/smoke/analyses.yml. workflow.py reads the file named by GWF_ANALYSES, so GWF_ANALYSES=test/smoke/analyses.yml gwf status shows that workflow.",
     "crumbs": [
-      "recalling"
+      "Developing the module"
+    ]
+  },
+  {
+    "objectID": "developing.html#releasing",
+    "href": "developing.html#releasing",
+    "title": "Developing the module",
+    "section": "Releasing",
+    "text": "Releasing\nRelease a version when the module changes in a way a parent project should pick up, and tag it with a semantic version: v1.0.0, then v1.1.0 for new features and settings, v1.0.1 for fixes, v2.0.0 when a configuration that worked before no longer does, or gives different results. Parent projects pin the submodule to these tags.\nOn main, with everything committed:\n\n\nTerminal\n\npixi run release minor --dry-run   # the checks, and the version it would release\npixi run release minor             # or major, patch, an exact version; --pre for an rc\nwalls push main                    # or git push\n\ntools/release.sh needs no network or login. It takes the next version from the version in pixi.toml (or the latest local vX.Y.Z tag, if newer) and runs pixi run release-check: in a fresh clone of the commit (with downloads/, if there is one) it checks that pixi.lock is current, runs the unit tests and the whole example workflow. Then it commits the new version in pixi.toml as “Release vX.Y.Z”, and prints how to move a parent project to it.\nPushing main does the rest. The Tests workflow’s release job runs after the tests pass on main; if the version in pixi.toml is newer than every release, tools/publish-release.sh creates the tag and the GitHub release on the commit pushed. Otherwise it does nothing, so a failed test only delays the release to the next push that passes. pixi run release-check alone runs only the local checks.",
+    "crumbs": [
+      "Developing the module"
+    ]
+  },
+  {
+    "objectID": "developing.html#template-updates",
+    "href": "developing.html#template-updates",
+    "title": "Developing the module",
+    "section": "Template updates",
+    "text": "Template updates\nA weekly workflow opens a pull request when the template has a new release. To update by hand: pixi exec copier update (with a clean working tree), then pixi install --all, pixi run test and pixi run smoke.",
+    "crumbs": [
+      "Developing the module"
     ]
   }
 ]
