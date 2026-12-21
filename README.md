@@ -68,3 +68,10 @@ pixi run smoke
 pixi run release-check   # the checks before a release
 pixi run release minor   # checks, then commits the new version; push main and CI releases it
 ```
+
+To release a version, run `pixi run release minor` (or `major`, `patch`, an
+exact version) on `main` with everything committed. It runs the release
+check and commits the new version in `pixi.toml` as "Release vX.Y.Z". Push
+`main` (`walls push main` in a walls box) and that is all: once the tests
+pass, the Tests workflow creates the tag and the GitHub release. The script
+also prints how to move a parent project to the new version.
