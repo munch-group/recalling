@@ -1,0 +1,15 @@
+# What this module does, for the module catalogue that tells Claude (and
+# people) which module to use for a task. Keep it in step with SCHEMA and
+# docs/ when the module changes; the version comes from pixi.toml.
+summary: read mapping, sex-aware variant calling and joint genotyping with GATK
+tasks: [read mapping, variant calling, genotyping, joint genotyping, GATK, HaplotypeCaller, bwa, sex check, gVCF]
+status: new
+inputs:
+  - reference FASTA (path or URL, with checksums)
+  - sample table (sample, sex, r1, r2, checksums; local FASTQs or URLs such as ENA)
+  - regions table, committed after the sex check
+outputs:
+  - per-sample BAMs and gVCFs; sex/samples.tsv (sex check)
+  - cohort VCFs per batch and region class (autosomes, X, Y, PAR, mitochondria)
+settings: [gigabytes_per_shard, chunk_size, segments_per_group, keep_intermediate, scratch]
+notes: The primate diversity panel's pipeline with the paper's tool versions (gatk4 4.4.0.0, bwa 0.7.17; linux-64 only). Two stages by design - without regions, or with a sample lacking sex, an analysis stops after the sex check. Tested on simulated data only (URL downloads, Slurm scratch and a real genome untested). Smoke run about 20 minutes.

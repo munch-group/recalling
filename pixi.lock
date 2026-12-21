@@ -33,6 +33,7 @@ environments:
       - conda: https://conda.anaconda.org/conda-forge/linux-64/python-3.13.18-hf47f18c_101_cp313.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pyyaml-6.0.5-py313h2af15c8_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/readline-8.3-h45f7bd0_2.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/ruff-0.17.8-hf19af3b_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/tk-8.6.13-noxft_h1df4ec4_4.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/yaml-0.2.7-hebe6cf0_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.5.7-hb78ec9c_7.conda
@@ -1608,6 +1609,19 @@ packages:
     - readline >=8.3,<9.0a0
   size: 376984
   timestamp: 1796991182402
+- conda: https://conda.anaconda.org/conda-forge/linux-64/ruff-0.17.8-hf19af3b_0.conda
+  sha256: 048e56aa8de94713ed0c1453af5441816c665b2aeb973c04aac77b66e04e2eb8
+  md5: 9111a73291d2ec76c937219bc9e9046a
+  depends:
+  - __glibc >=2.17,<3.0.a0
+  - libgcc >=15
+  constrains:
+  - __glibc >=2.17
+  license: MIT
+  license_family: MIT
+  run_exports: {}
+  size: 8987701
+  timestamp: 1797593789413
 - conda: https://conda.anaconda.org/conda-forge/linux-64/sed-4.10-h529d415_1.conda
   sha256: 802e1e1f65de064db9a075407b8e11660dbb3c791fd36631905473200260881d
   md5: 7c1a88403067ca3f6c95e651ce721cf6

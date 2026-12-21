@@ -12,8 +12,9 @@ title: Developing the module
 | `pixi.toml`, `pixi.lock` | environments: `default` (workflow definition, tests), `tool`, `docs` | you, on the template's base |
 | `test/` | unit tests | you |
 | `data/` | small example data, so that CI can run the whole workflow | you |
-| `docs/` | this site | you |
-| `workflow.py`, `_gwfmodule.py`, `tools/smoke-run.sh` | the standalone entry point and shared helpers | template |
+| `docs/` | this site (`pixi run docs` renders it into `docs/_build`) | you |
+| `module.yml` | what the module does, for the module catalogue | you |
+| `workflow.py`, `_gwfmodule.py`, `tools/`, `ruff.toml` | the standalone entry point, shared helpers and scripts | template |
 | `.github/workflows/` | CI, docs, template updates | template |
 
 Files owned by the template are replaced by template updates: change them in
@@ -40,7 +41,12 @@ Files owned by the template are replaced by template updates: change them in
 ```{.bash filename="Terminal"}
 pixi run test     # schema, build(), helpers
 pixi run smoke    # the whole example workflow with the local backend
+pixi run lint     # ruff; `pixi run format` formats the code
 ```
+
+`pixi run commit` commits the staged changes with a message written by
+Claude (it needs `ANTHROPIC_API_KEY`; without it, it runs `git commit`).
+These task names are the same in all munch-group templates.
 
 CI runs `pixi run test` on every push and pull request, and `pixi run
 smoke` after it (`smoke_in_ci` in `.copier-answers.yml`

@@ -1,6 +1,7 @@
 name: Template update
 
-# Checks weekly for a new release of the munch-group gwf module template (munch-group-tool) and,
+# Checks weekly for a new release of the munch-group template this repository
+# was made from (`_src_path` in .copier-answers.yml) and,
 # if there is one, opens (or updates) a pull request that applies it with
 # `copier update`. Conflicts are left as conflict markers in the pull request,
 # for you to resolve on its branch.
@@ -96,7 +97,8 @@ jobs:
           {
             echo "Updates this project from template $OLD to $NEW with \`copier update\`."
             echo
-            echo "Template changes: https://github.com/munch-group/munch-group-tool/compare/$OLD...$NEW"
+            template=$(sed -n 's/^_src_path: *//p' .copier-answers.yml | sed 's#^gh:##; s#^https://github.com/##; s#\.git$##')
+            echo "Template changes: https://github.com/$template/compare/$OLD...$NEW"
             echo
             if [ -n "$CONFLICTS" ]; then
               echo "**These files have conflicts** (marked \`<<<<<<< before updating\` /"

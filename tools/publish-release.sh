@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# Shared by the munch-group templates (tool, library, project): keep the
+# copies the same.
+#
 # Run by CI on main after the tests pass: if VERSION is newer than every
 # release (vX.Y.Z tag), create the tag and the GitHub release on the commit
 # checked out. Otherwise do nothing, so every push to main may run it.
@@ -13,9 +16,11 @@ version=${1:?usage: tools/publish-release.sh VERSION [--dry-run]}
 dry_run=false
 [ "${2:-}" = --dry-run ] && dry_run=true
 
-# Versions are X.Y.Z or X.Y.ZrcN, and X.Y.ZrcN comes before X.Y.Z.
-valid() { echo "$1" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(rc[0-9]+)?$'; }
-key() { case $1 in *rc*) echo "${1%%rc*}.${1##*rc}" ;; *) echo "$1.999999" ;; esac; }
+# Versions are X.Y.Z or X.Y.ZrcN (also X.Y.Z.rcN), and an rc comes before
+# its X.Y.Z.
+valid() { echo "$1" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+(\.?rc[0-9]+)?$'; }
+final() { local v=${1%%rc*}; echo "${v%.}"; }
+key() { case $1 in *rc*) echo "$(final "$1").${1##*rc}" ;; *) echo "$1.999999" ;; esac; }
 newest() {  # the newest of the versions given
   for v in "$@"; do echo "$(key "$v") $v"; done | sort -V | tail -1 | cut -d' ' -f2
 }

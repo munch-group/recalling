@@ -14,6 +14,9 @@ gwf project that lists it in its own `analyses.yml`.
 - `workflow.py`, `_gwfmodule.py`, `tools/`, `.github/workflows/`:
   owned by the template. Do not edit them here; changes belong in
   munch-group-tool and arrive with `copier update`.
+- `module.yml`: what the module does (summary, tasks, inputs, outputs, main
+  settings, status), read to build the module catalogue. Keep it current
+  when SCHEMA or the outputs change.
 - `docs/`: Quarto site. Keep `configuration.qmd` and `outputs.qmd` in step
   with `SCHEMA` and the targets.
 

@@ -1,0 +1,8 @@
+# ruff settings for `pixi run lint` and `pixi run format` (shared by the
+# munch-group templates).
+extend-exclude = ["docs/_build", "steps", "_book", "modules"]
+
+[lint]
+# pyflakes, import order, pyupgrade, bugbear, and pycodestyle's error-level
+# checks.
+select = ["E4", "E7", "E9", "F", "I", "UP", "B"]

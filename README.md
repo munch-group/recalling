@@ -65,6 +65,9 @@ and for references between modules.
 ```bash
 pixi run test
 pixi run smoke
+pixi run lint            # and `pixi run format`
+pixi run docs            # render the documentation site into docs/_build
+pixi run commit          # commit staged changes with a message written by Claude
 pixi run release-check   # the checks before a release
 pixi run release minor   # checks, then commits the new version; push main and CI releases it
 ```
