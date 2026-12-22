@@ -3,8 +3,9 @@ of the primate diversity panel:
 
   Pankratov V., Pedersen B. M., et al. A Curated Genome-Scale Nucleotide
   Diversity Panel of Non-Human Primates. Supplementary code
-  (Primate-Recalling), by Juraj Bergman, Vasili Pankratov and Bjarke M.
-  Pedersen, licensed under CC BY 4.0
+  (Primate-Recalling, https://github.com/Bjarke-M/Primate-Recalling),
+  by Juraj Bergman, Vasili Pankratov and Bjarke M. Pedersen, licensed
+  under CC BY 4.0
   (https://creativecommons.org/licenses/by/4.0/).
 
 Changes: the gwf workflow was rewritten as a module of the munch-group-tool

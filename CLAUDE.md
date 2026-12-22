@@ -23,7 +23,8 @@ gwf project that lists it in its own `analyses.yml`.
 ## This module
 
 The primate diversity panel's mapping/calling/genotyping pipeline
-(../Primate-Recalling-main/scripts/main_workflow, CC BY 4.0; NOTICE lists
+(https://github.com/Bjarke-M/Primate-Recalling,
+scripts/main_workflow, CC BY 4.0; NOTICE lists
 the credit and every deliberate difference: keep it current). Made on
 2026-12-20. Never `git push` branches or tags, and never create releases:
 Kasper does that. Give the commands instead.
