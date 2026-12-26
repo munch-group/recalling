@@ -11,5 +11,5 @@ inputs:
 outputs:
   - per-sample BAMs and gVCFs; sex/samples.tsv (sex check)
   - cohort VCFs per batch and region class (autosomes, X, Y, PAR, mitochondria)
-settings: [gigabytes_per_shard, chunk_size, segments_per_group, keep_intermediate, scratch]
-notes: The primate diversity panel's pipeline with the paper's tool versions (gatk4 4.4.0.0, bwa 0.7.17; linux-64 only). Two stages by design - without regions, or with a sample lacking sex, an analysis stops after the sex check. Tested on simulated data only (URL downloads, Slurm scratch and a real genome untested). Smoke run about 20 minutes.
+settings: [gigabytes_per_shard, chunk_size, max_downloads, segments_per_group, keep_intermediate, scratch]
+notes: The primate diversity panel's pipeline with the paper's tool versions (gatk4 4.4.0.0, bwa 0.7.17; linux-64 only). Two stages by design - without regions, or with a sample lacking sex, an analysis stops after the sex check. Tested on simulated data only (downloads from ENA, Slurm scratch and a real genome untested). Smoke run about 20 minutes.

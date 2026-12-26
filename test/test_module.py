@@ -7,8 +7,12 @@ template) and change the rest to fit your analysis.
 """
 
 import contextlib
+import hashlib
+import http.server
 import importlib.util
 import sys
+import threading
+import time
 import warnings
 from pathlib import Path
 
@@ -39,6 +43,7 @@ def allow_dirty(monkeypatch):
 
 REGIONS = ENTRY.regions_table
 SAMPLES = ENTRY.sample_table
+DOWNLOAD = _load(ROOT / "scripts/download.py", "_test_download")
 
 
 def example_section():
@@ -185,11 +190,144 @@ def test_urls_are_downloaded_and_need_sizes(tmp_path):
                   "4000000000"]], SAMPLES.COLUMNS)
     gwf, targets = build(tmp_path, section)
     reads = targets["reads"][0]
-    assert reads.inputs == {} and "curl" in reads.spec and md5 in reads.spec
+    download = targets["download"][0]
+    assert download.inputs == {} and md5 in download.spec and url.format(1) in download.spec
+    assert list(reads.inputs.values()) == download.outputs["fastqs"]
+    assert "steps/mod/x/samples/A/fastq/run1_R1.fastq.gz" in download.outputs["fastqs"]
+    assert "emptied after use" in reads.spec and url.format(1) not in reads.spec
     assert len(targets["map"]) == 2  # 8 GB at 4 GB per shard
     write_table(tmp_path / "s.tsv", [["A", "F", url.format(1), url.format(2)]])
     with pytest.raises(gm.ConfigError, match="r1_bytes"):
         build(tmp_path, section)
+
+
+def url_section(tmp_path, n, **settings):
+    rows = [[f"S{i}", "F", f"https://x.org/{i}_1.fastq.gz", f"https://x.org/{i}_2.fastq.gz",
+             "", "", "10", "10"] for i in range(n)]
+    table = write_table(tmp_path / "s.tsv", rows, SAMPLES.COLUMNS)
+    return {**example_section(), **settings,
+            "analyses": [{"name": "x", "reference": "sim", "samples": table}]}
+
+
+def test_downloads_are_capped(tmp_path):
+    section = url_section(tmp_path, 6, max_downloads=2)
+
+    def waits():
+        _, targets = build(tmp_path, section)
+        return {t.name[-2:]: t.inputs.get("after", "")[len("steps/mod/x/samples/"):][:2]
+                for t in targets["download"]}
+    assert waits() == {"S0": "", "S1": "", "S2": "S0", "S3": "S1", "S4": "S2", "S5": "S3"}
+    # finished ones wait for nothing, and nothing waits for them: a rerun of
+    # one download must not make gwf repeat others
+    for s in ("S0", "S3"):
+        d = tmp_path / "steps/mod/x/samples" / s / "fastq"
+        d.mkdir(parents=True)
+        for r in ("R1", "R2"):
+            (d / f"run1_{r}.fastq.gz").touch()
+    assert waits() == {"S0": "", "S3": "", "S1": "", "S2": "", "S4": "S1", "S5": "S2"}
+    section["max_downloads"] = 100
+    assert set(waits().values()) == {""}
+
+
+def test_local_reads_have_no_download_step(tmp_path):
+    _, targets = build(tmp_path)
+    assert "download" not in targets
+    assert all("fastq/" not in t.spec for t in targets["reads"])
+
+
+@pytest.mark.parametrize("walltime, seconds", [
+    ("2-00:00:00", 172800), ("01:30:00", 5400), ("1-12", 129600), ("90", 5400), ("10:30", 630)])
+def test_walltime_in_seconds(walltime, seconds):
+    assert ENTRY._seconds(walltime) == seconds
+
+
+@pytest.fixture
+def flaky(monkeypatch):
+    """A server that cuts every answer off after `limit` bytes."""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        files, limit, starts, ranges = {}, 400, [], True
+
+        def do_GET(self):
+            data = self.files.get(self.path)
+            if data is None:
+                self.send_error(404)
+                return
+            start = 0
+            if self.ranges and self.headers.get("Range"):
+                start = int(self.headers["Range"].split("=")[1].split("-")[0])
+            self.starts.append(start)
+            self.send_response(206 if start else 200)
+            if start:
+                self.send_header("Content-Range", f"bytes {start}-{len(data) - 1}/{len(data)}")
+            self.send_header("Content-Length", str(len(data) - start))
+            self.end_headers()
+            self.wfile.write(data[start:start + self.limit])
+
+        def log_message(self, *args):
+            pass
+
+    monkeypatch.setenv("no_proxy", "127.0.0.1")
+    monkeypatch.setattr(DOWNLOAD, "ATTEMPTS", 2)
+    monkeypatch.setattr(DOWNLOAD, "WAIT", 0)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    Handler.url = f"http://127.0.0.1:{server.server_port}"
+    yield Handler
+    server.shutdown()
+    server.server_close()
+
+
+def fetch(server, path, data, md5=None, seconds=60):
+    return DOWNLOAD.fetch(server.url + "/f", str(path), len(data),
+                          md5 or hashlib.md5(data).hexdigest(),
+                          time.time() + seconds, wait=0)
+
+
+def test_downloads_resume(tmp_path, flaky):
+    data = flaky.files["/f"] = bytes(range(250)) * 4
+    out = tmp_path / "f"
+    assert fetch(flaky, out, data) and out.read_bytes() == data
+    assert flaky.starts == [0, 400, 800]
+    assert fetch(flaky, out, data) and len(flaky.starts) == 3  # not again
+    # from what an earlier job left, also when that was emptied after use
+    out.write_bytes(b"")
+    (tmp_path / "f.part").write_bytes(data[:900])
+    assert fetch(flaky, out, data) and out.read_bytes() == data
+    assert flaky.starts[3:] == [900]
+
+
+def test_bad_downloads_are_not_kept(tmp_path, flaky):
+    data = flaky.files["/f"] = b"x" * 300
+    out = tmp_path / "f"
+    assert not fetch(flaky, out, data, md5="0" * 32) and not list(tmp_path.iterdir())
+    assert not fetch(flaky, out, data + b"y") and not out.exists()  # wrong size
+    # a partial file of something else is thrown away
+    (tmp_path / "f.part").write_bytes(b"z" * 100)
+    assert fetch(flaky, out, data) and out.read_bytes() == data
+    # out of time: what there is stays for the next job
+    out.unlink()
+    (tmp_path / "f.part").write_bytes(b"x" * 100)
+    assert not fetch(flaky, out, data, seconds=0)
+    assert (tmp_path / "f.part").stat().st_size == 100
+    # a missing file does not stop the others
+    with pytest.raises(SystemExit) as e:
+        files = [f"{flaky.url}/none", str(tmp_path / "n"), "5", "-",
+                 f"{flaky.url}/f", str(out), "300", "-"]
+        DOWNLOAD.main(["--seconds", "60", *files])
+    assert e.value.code == 1 and out.read_bytes() == data
+
+
+def test_server_without_ranges(tmp_path, flaky):
+    data = flaky.files["/f"] = b"x" * 300
+    flaky.ranges = False
+    (tmp_path / "f.part").write_bytes(b"x" * 100)
+    assert fetch(flaky, tmp_path / "f", data) and (tmp_path / "f").read_bytes() == data
+
+
+def test_ena_has_fallbacks_only_with_md5():
+    url = "https://ftp.sra.ebi.ac.uk/vol1/x.gz"
+    assert [u.split(":")[0] for u in DOWNLOAD.sources(url, "a")] == ["https", "http", "ftp"]
+    assert DOWNLOAD.sources(url, None) == [url]
 
 
 def test_reference_url_is_downloaded_and_checked(tmp_path):

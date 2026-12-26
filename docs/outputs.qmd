@@ -13,6 +13,7 @@ Per analysis `A` and sample `S`, in `A/samples/S/`:
 
 | Step | Output keys | Files |
 |:---|:---|:---|
+| `download` (samples given as URLs) | `fastqs` | `fastq/runN_R1.fastq.gz`, `fastq/runN_R2.fastq.gz` |
 | `reads` | `shards` | `shards/unmapped_NNNN.bam` |
 | `map` (per shard) | `bam` | `shards/mapped_NNNN.bam` |
 | `bam` | `bam`, `bai`, `metrics` | `S.bam`, `S.bai` (duplicates removed, coordinate-sorted), `S.markdup.txt` |
@@ -27,8 +28,8 @@ Per analysis, in `A/`:
 | `genotype` (per class and chunk) | `vcf` | `genotypes/chunks/batch_B_fploidy_F_mploidy_M_chunk_NNNNN.vcf.gz` |
 | `concat` (per class) | `vcf`, `tbi` | `genotypes/batch_B_fploidy_F_mploidy_M.vcf.gz`: the cohort's genotypes at all sites of the class |
 
-Unless `keep_intermediate` is true, `bam` empties the shards and `concat`
-the chunks once they are used, keeping their modification times so that gwf
+Unless `keep_intermediate` is true, `reads` empties the downloaded FASTQs,
+`bam` the shards and `concat` the chunks once they are used, keeping their modification times so that gwf
 still counts them as made. Should a target that reads them have to run
 again (its spec changed, e.g. a new pixi.lock), it stops with a message:
 delete the emptied files and run gwf again.

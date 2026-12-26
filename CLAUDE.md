@@ -43,8 +43,12 @@ Kasper does that. Give the commands instead.
 - An analysis without `regions`, or with a sample lacking `sex`, stops
   after `sex` (warning at definition time). That is the two-stage design:
   map, check `sex/`, commit regions and sexes, then call.
+- `download` jobs are capped by dependencies (`queue_downloads`): each waits
+  for the one `max_downloads` before it. Only samples with files missing are
+  chained, at definition time, or a rerun of one would repeat all behind it;
+  and the job exits 0 when incomplete, or Slurm's afterok would block them.
 - gwf reruns a target whose output is missing, so intermediates cannot be
-  deleted. `bam` and `concat` instead empty the shards/chunks keeping their
+  deleted. `reads`, `bam` and `concat` instead empty the FASTQs/shards/chunks keeping their
   mtimes (`keep_intermediate: false`), and targets reading them refuse
   empty files with a message to delete them.
 - Specs run under /bin/sh with `set -u`: never expand a variable that may be

@@ -17,8 +17,9 @@ that gwf knows every target and output when the workflow is defined:
 - per reference: `reference` gets the FASTA (path or URL), optionally masks
   it, drops contigs shorter than `min_contig_length` and indexes it (bwa,
   samtools, GATK dictionary); `regions` drafts a regions table from it.
-- per analysis (a cohort of samples on one reference) and sample: `reads`
-  downloads or reads the FASTQs, concatenates runs, makes an unmapped BAM
+- per analysis (a cohort of samples on one reference) and sample: `download`
+  gets the FASTQs given as URLs, `max_downloads` samples at a time; `reads`
+  concatenates runs, makes an unmapped BAM
   and splits it into shards; `map` marks adapters and maps each shard
   (bwa mem, MergeBamAlignment); `bam` merges the shards, removes duplicates
   and sorts; `coverage` gives the depth per region. `sex` suggests each
@@ -80,7 +81,7 @@ sample_table = _load(COMPONENT_DIR / "scripts" / "samples.py", "_recalling_sampl
 DEFAULT_PREFIX = "recalling"
 DEFAULT_OUTPUT_DIR = "steps/recalling"
 
-STEPS = ("reference", "regions", "reads", "map", "bam", "coverage", "sex",
+STEPS = ("reference", "regions", "download", "reads", "map", "bam", "coverage", "sex",
          "call", "genotype", "concat")
 
 #: Default gwf options per step (from the panel's workflow; `map` and `call`
@@ -88,6 +89,7 @@ STEPS = ("reference", "regions", "reads", "map", "bam", "coverage", "sex",
 DEFAULT_RESOURCES = {
     "reference": dict(cores=1, memory="16g", walltime="1-00:00:00"),
     "regions": dict(cores=1, memory="1g", walltime="00:10:00"),
+    "download": dict(cores=1, memory="2g", walltime="2-00:00:00"),
     "reads": dict(cores=1, memory="8g", walltime="2-00:00:00"),
     "map": dict(cores=1, memory="16g", walltime="1-00:00:00"),
     "bam": dict(cores=1, memory="16g", walltime="2-12:00:00"),
@@ -138,8 +140,9 @@ _SETTINGS = {
     },
     "keep_intermediate": {
         "type": "boolean", "default": False,
-        "description": "keep the mapping shards and genotyping chunks; when "
-                       "false, `bam` and `concat` empty them once used "
+        "description": "keep downloaded FASTQs, mapping shards and genotyping "
+                       "chunks; when false, `reads`, `bam` and `concat` "
+                       "empty them once used "
                        "(keeping their timestamps, so gwf still sees them as "
                        "made); delete them to have them made again",
     },
@@ -201,6 +204,12 @@ SCHEMA = {
             "description": "reference genomes by name (letters, digits, _ . -)",
         },
         **_SETTINGS,
+        "max_downloads": {
+            "type": "integer", "minimum": 1, "default": 16,
+            "description": "samples downloaded at the same time, over all "
+                           "analyses (about: a rerun while downloads are "
+                           "still going can add to them)",
+        },
         "resources": {**_RESOURCES,
                       "description": "gwf options per step for all analyses"},
         "analyses": {
@@ -255,6 +264,22 @@ def _megabytes(memory):
     return number * {"k": 1 / 1024, "": 1, "m": 1, "g": 1024, "t": 1024 ** 2}[unit]
 
 
+def _seconds(walltime):
+    """gwf's walltime option ([D-]HH:MM:SS, or Slurm's MM and MM:SS) in seconds."""
+    days, _, clock = str(walltime).rpartition("-")
+    try:
+        parts = [int(p) for p in clock.split(":")]
+        if days:  # D-HH[:MM[:SS]]
+            hours, minutes, seconds = (parts + [0, 0])[:3]
+        elif len(parts) == 3:
+            hours, minutes, seconds = parts
+        else:  # MM[:SS]
+            hours, (minutes, seconds) = 0, (parts + [0])[:2]
+        return ((int(days or 0) * 24 + hours) * 60 + minutes) * 60 + seconds
+    except ValueError:
+        raise gm.ConfigError(f"walltime {walltime!r}: expected [D-]HH:MM:SS") from None
+
+
 def _heap(options, fraction=0.8, minimum=512):
     """-Xmx for a JVM that may use `fraction` of the target's memory."""
     mb = int(_megabytes(options.get("memory", "4g")) * fraction)
@@ -284,6 +309,15 @@ def _check_not_emptied(paths, remake):
              f'Delete {remake} and run gwf again to make it anew." >&2',
              "    exit 1", "  fi", "done"]
     return "\n".join(lines)
+
+
+def _check_downloaded(paths):
+    lines = [f"for f in {' '.join(paths)}; do",
+             '  if [ ! -e "$f" ]; then',
+             '    echo "$f is not downloaded: see the log of the download target, '
+             'and run gwf again to continue it." >&2',
+             "    exit 1", "  fi", "done"]
+    return "\n".join([*lines, _check_not_emptied(paths, os.path.dirname(paths[0]))])
 
 
 def _check_sum(path, md5=None, sha256=None):
@@ -371,27 +405,67 @@ mv {output}.tmp {output}
                            options=options, spec=spec, working_dir=m.workdir)
 
 
-def reads(m, name, sample, n_shards, directory, settings, options):
+def download(m, files, after, options):
     """
-    The sample's FASTQs (downloaded if URLs, md5-checked if given), runs
-    concatenated, as an unmapped BAM (picard FastqToSam) split into
-    `n_shards` shards. Downloads are kept in download/ until the target
-    succeeds, so a failed job does not download them again.
+    A sample's FASTQs from their URLs: `files` is [(url, path, bytes, md5)].
+
+    `after` is a file of the download that has to end before this one starts
+    (see `queue_downloads`). So that a failed download does not stop those
+    behind it, the job succeeds either way: gwf sees from the missing files
+    that it has to run again, and it then continues where it stopped.
     """
-    work = f"{directory}/download"
+    script = m.script("download.py")
+    seconds = _seconds(options["walltime"])
+    seconds = max(seconds - 600, seconds // 2)  # end before Slurm ends the job
+    table = " \\\n    ".join(f"{_q(url)} {path} {size} {md5 or '-'}"
+                             for url, path, size, md5 in files)
+    spec = f"""
+{m.stamp(script)}
+set -euo pipefail
+mkdir -p {os.path.dirname(files[0][1])}
+{m.run} python {script} --seconds {seconds} \\
+    {table} \\
+    || echo "Incomplete: run gwf again to continue this download." >&2
+"""
+    return AnonymousTarget(inputs={"after": after} if after else {},
+                           outputs={"fastqs": [path for _, path, _, _ in files]},
+                           options=options, spec=spec, working_dir=m.workdir)
+
+
+def queue_downloads(m, downloads, limit):
+    """
+    For each download (a list of files) a file to wait for, or None, such that
+    about `limit` run at once: each waits for the one `limit` places before it.
+
+    Only downloads with files missing now are queued. A finished one must not
+    depend on another, or it would be done again when that one is.
+    """
+    after = [None] * len(downloads)
+    waiting = [i for i, files in enumerate(downloads)
+               if not all((m.root / path).exists() for _, path, _, _ in files)]
+    for first, second in zip(waiting, waiting[limit:], strict=False):
+        after[second] = downloads[first][0][1]
+    return after
+
+
+def reads(m, name, sample, fetched, n_shards, directory, settings, options):
+    """
+    The sample's FASTQs (md5-checked if given), runs concatenated, as an
+    unmapped BAM (picard FastqToSam) split into `n_shards` shards. `fetched`
+    has the paths of downloaded FASTQs by URL; they are emptied once used.
+    """
+    work = f"{directory}/work"
     shards = [f"{directory}/shards/unmapped_{k:04d}.bam" for k in range(1, n_shards + 1)]
     lines, inputs, files = [], {}, {"r1": [], "r2": []}
+    if fetched:
+        lines.append(_check_downloaded(list(fetched.values())))
     for i, run in enumerate(sample["runs"], start=1):
         for r in ("r1", "r2"):
             path, md5 = run[r], run[f"{r}_md5"]
-            if sample_table.is_url(path):
-                local = f"{work}/run{i}_{r.upper()}.fastq.gz"
-                lines.append(f"fetch {_q(path)} {local} {md5 or '-'}")
-            else:
-                local = _q(path)
-                inputs[f"run{i}_{r}"] = path
-                if md5:
-                    lines.append(_check_sum(local, md5))
+            local = _q(fetched.get(path, path))
+            inputs[f"run{i}_{r}"] = fetched.get(path, path)
+            if md5 and path not in fetched:  # `download` checks its own
+                lines.append(_check_sum(local, md5))
             files[r].append(local)
     for r in ("r1", "r2"):
         if len(files[r]) > 1:
@@ -406,19 +480,13 @@ def reads(m, name, sample, n_shards, directory, settings, options):
                  f"--SPLIT_TO_N_FILES {n_shards} --TMP_DIR $tmp")
     moves = "\n".join(f"mv {work}/split/shard_{k:04d}.bam {s}"
                       for k, s in enumerate(shards, start=1))
+    empty = ("" if settings["keep_intermediate"]
+             else _empty_keeping_time(list(fetched.values())))
     spec = f"""
 {m.stamp()}
 set -euo pipefail
 {_scratch(settings, f"{directory}/tmp")}
 mkdir -p {work} {directory}/shards
-fetch() {{  # URL FILE MD5|-: download unless FILE is there with the right md5
-  if [ "$3" != - ] && [ -f "$2" ] && echo "$3  $2" | md5sum -c --status -; then
-    echo "already downloaded: $2"; return
-  fi
-  {m.run} curl -fL --retry 20 --retry-delay 60 --retry-all-errors -o "$2.part" "$1"
-  if [ "$3" != - ]; then echo "$3  $2.part" | md5sum -c -; fi
-  mv "$2.part" "$2"
-}}
 {gets}
 rm -rf {work}/split {work}/unmapped.bam && mkdir -p {work}/split
 {m.run} picard {_heap(options)} FastqToSam --FASTQ {files['r1'][0]} --FASTQ2 {files['r2'][0]} \\
@@ -430,6 +498,7 @@ n=$(ls {work}/split | grep -c '^shard_.*\\.bam$' || true)
 [ "$n" -eq {n_shards} ] || {{ echo "expected {n_shards} shards, got $n" >&2; exit 1; }}
 {moves}
 rm -rf {work}
+{empty}
 """
     return AnonymousTarget(inputs=inputs, outputs={"shards": shards},
                            options=options, spec=spec, working_dir=m.workdir)
@@ -640,7 +709,8 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
     Under {output_dir}, per reference R in references/R/: `reference`
     (`fasta`, `fai`, `dict` and bwa's `amb`, `ann`, `bwt`, `pac`, `sa`:
     reference.fa, ...) and `regions` (`regions`: regions.draft.tsv). Per
-    analysis A, in A/: per sample S in samples/S/: `reads` (`shards`:
+    analysis A, in A/: per sample S in samples/S/: `download` for URLs (`fastqs`:
+    fastq/runN_R1.fastq.gz, ...), `reads` (`shards`:
     shards/unmapped_NNNN.bam), `map` per shard (`bam`:
     shards/mapped_NNNN.bam), `bam` (`bam`, `bai`, `metrics`: S.bam, S.bai,
     S.markdup.txt), `coverage` (`coverage`: S.coverage.tsv); `sex`
@@ -688,18 +758,38 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
                                   f"{d}/regions.draft.tsv", resources("regions", None)))
         references[rname] = (indexed.outputs, draft.outputs["regions"])
 
+    cohorts, downloads = {}, {}
     for analysis in m.config["analyses"]:
         name = analysis["name"]
-        settings = {k: analysis.get(k, module_settings[k]) for k in _SETTINGS}
-        if analysis["reference"] not in references:
-            raise gm.ConfigError(f"{prefix}: analysis {name}: no reference "
-                                 f"{analysis['reference']!r} in references")
-        ref, draft = references[analysis["reference"]]
         samples_path = _root_path(m, analysis["samples"])
         try:
             samples = sample_table.read(str(m.root / samples_path))
         except (sample_table.SamplesError, OSError) as e:
             raise gm.ConfigError(f"{prefix}: analysis {name}: {e}") from None
+        cohorts[name] = samples_path, samples
+        for sname, sample in samples.items():
+            try:  # sample_table.read gives local files as absolute paths
+                sample["bytes"] = sample_table.total_bytes(sample)
+            except (sample_table.SamplesError, OSError) as e:
+                raise gm.ConfigError(f"{prefix}: analysis {name}, sample {sname}: {e}") from None
+            files = [(run[r], m.path(name, "samples", sname, "fastq",
+                                     f"run{i}_{r.upper()}.fastq.gz"),
+                      run[f"{r}_bytes"], run[f"{r}_md5"])
+                     for i, run in enumerate(sample["runs"], start=1)
+                     for r in ("r1", "r2") if sample_table.is_url(run[r])]
+            if files:
+                downloads[name, sname] = files
+    waits = dict(zip(downloads, queue_downloads(m, list(downloads.values()),
+                                                m.config["max_downloads"]), strict=True))
+
+    for analysis in m.config["analyses"]:
+        name = analysis["name"]
+        samples_path, samples = cohorts[name]
+        settings = {k: analysis.get(k, module_settings[k]) for k in _SETTINGS}
+        if analysis["reference"] not in references:
+            raise gm.ConfigError(f"{prefix}: analysis {name}: no reference "
+                                 f"{analysis['reference']!r} in references")
+        ref, draft = references[analysis["reference"]]
         regions = _root_path(m, analysis["regions"]) if analysis["regions"] else None
         rows = None
         if regions:
@@ -715,17 +805,18 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
         bams, coverages = {}, {}
         for sname, sample in samples.items():
             d = m.path(name, "samples", sname)
-            try:  # read_table gives local files as absolute paths
-                size = sample_table.total_bytes(sample)
-            except (sample_table.SamplesError, OSError) as e:
-                raise gm.ConfigError(f"{prefix}: analysis {name}, sample {sname}: {e}") from None
             for run in sample["runs"]:
                 for r in ("r1", "r2"):
                     run[r] = _root_path(m, run[r])
             gb = settings["gigabytes_per_shard"]
-            n_shards = max(1, math.ceil(size / (gb * 1e9))) if gb else 1
+            n_shards = max(1, math.ceil(sample["bytes"] / (gb * 1e9))) if gb else 1
+            fetched = {url: path for url, path, _, _ in downloads.get((name, sname), [])}
+            if fetched:
+                add("download", [name, sname],
+                    download(m, downloads[name, sname], waits[name, sname],
+                             resources("download", analysis)))
             got = add("reads", [name, sname],
-                      reads(m, sname, sample, n_shards, d, settings,
+                      reads(m, sname, sample, fetched, n_shards, d, settings,
                             resources("reads", analysis)))
             unmapped = got.outputs["shards"]
             mapped = []

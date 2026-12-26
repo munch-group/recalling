@@ -62,7 +62,9 @@ and any of the settings below, for this analysis.
 
 ## Settings
 
-Module-wide, and overridable per analysis:
+`max_downloads` (default 16) is for the module as a whole: the number of
+samples downloaded at the same time, see [Downloads](#downloads). The others
+can also be given per analysis:
 
 | Key | Default | Meaning |
 |:---|:---|:---|
@@ -71,7 +73,7 @@ Module-wide, and overridable per analysis:
 | `segments_per_group` | 1000 | shorter regions are genotyped together, up to this many per job |
 | `genomicsdb_batch_size` | 50 | GenomicsDBImport `--batch-size` |
 | `sex_min_length` | 1000000 | the sex check uses regions of at least this length |
-| `keep_intermediate` | false | keep mapping shards and genotyping chunks (otherwise emptied once used) |
+| `keep_intermediate` | false | keep downloaded FASTQs, mapping shards and genotyping chunks (otherwise emptied once used) |
 | `scratch` | `/scratch/$SLURM_JOB_ID` | temporary folder in Slurm jobs; outside Slurm a folder under the output folder |
 | `haplotypecaller_args` | | further HaplotypeCaller options |
 | `genotypegvcfs_args` | | further GenotypeGVCFs options |
@@ -114,7 +116,7 @@ SAMN23795104	my_name	M
 ```
 
 It looks the runs up at ENA, which also has the public runs of SRA, and the
-`reads` step then downloads their FASTQs from there.
+`download` step then gets their FASTQs from there.
 
 - **Names are not unique.** A name used for samples in several studies is an
   error: add `--study PRJEB59576`, or give accessions.
@@ -124,7 +126,29 @@ It looks the runs up at ENA, which also has the public runs of SRA, and the
 - **A sample without usable runs is an error**, or left out with
   `--skip-missing`. Some runs have no FASTQs at ENA, only the submitted BAM,
   and very new SRA runs may not have arrived there yet.
-- The jobs of the `reads` step need access to `ftp.sra.ebi.ac.uk`.
+- The jobs of the `download` step need access to `ftp.sra.ebi.ac.uk`.
+
+### Downloads
+
+FASTQs given as URLs are downloaded by the `download` step, one job per
+sample, `max_downloads` samples at a time over all analyses. The other
+download jobs wait in the queue without using resources.
+
+- **To continue after a failure, run `gwf run` again.** An interrupted
+  download is resumed where it stopped, within a job and in the next one. A
+  job that cannot finish, or is about to reach its walltime, keeps what it
+  has and lets the next sample start. In `gwf status` its `download` is
+  then `shouldrun` again and its `reads` has failed.
+- **Finished downloads are not repeated** when others are.
+- Files are checked against `r1_bytes` and `r1_md5` (`r2_...`). For ENA files
+  with an md5, http and ftp are tried when https does not answer.
+- `reads` empties the FASTQs once it has used them, unless
+  `keep_intermediate` is true. To try one sample first, give a sample table
+  with only that one: naming one target to gwf also runs the downloads it
+  waits for.
+- The limit is approximate: `gwf run` while downloads are going can start
+  a few more. A job that Slurm kills (`gwf status`: failed) leaves the
+  ones behind it waiting for good: `gwf cancel` those, then run again.
 
 ## The regions table
 
@@ -138,7 +162,7 @@ page](index.qmd)).
 
 ## Resources
 
-Every step (`reference`, `regions`, `reads`, `map`, `bam`, `coverage`,
+Every step (`reference`, `regions`, `download`, `reads`, `map`, `bam`, `coverage`,
 `sex`, `call`, `genotype`, `concat`) takes gwf options (`cores`, `memory`,
 `walltime`, `account`, ...), module-wide or per analysis; the analysis's own
 win. The defaults are the panel's (`DEFAULT_RESOURCES` in
