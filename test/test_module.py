@@ -308,6 +308,79 @@ def test_converters(tmp_path):
     assert SAMPLES.from_ena(ena)[0]["r2"] == "https://ftp.x/E_2.fastq.gz"
 
 
+def ena_run(run, sample, alias, study="PRJEB1", files=2, **other):
+    row = dict.fromkeys(SAMPLES.ENA_FIELDS, "")
+    names = [f"ftp.x/{run}_{i}.fastq.gz" for i in (1, 2)][:files]
+    row.update(run_accession=run, sample_accession=sample, sample_alias=alias,
+               study_accession=study, library_strategy="WGS", instrument_platform="ILLUMINA",
+               fastq_ftp=";".join(names), fastq_md5=";".join(["a" * 32] * files),
+               fastq_bytes=";".join(["5"] * files), **other)
+    return row
+
+
+def fake_ena(*runs):
+    """ENA's search on these runs: field="value" [OR field="value" ...]."""
+    def search(query):
+        wanted = [q.split("=", 1) for q in query.split(" OR ")]
+        return [r for r in runs if any(r[f] == v.strip('"') for f, v in wanted)]
+    return search
+
+
+def lookup(text, *runs, **options):
+    return SAMPLES.from_accessions(SAMPLES.read_identifiers(text.splitlines()),
+                                   search=fake_ena(*runs), **options)
+
+
+def test_samples_are_found_by_name_and_accession(tmp_path):
+    runs = [ena_run("ERR2", "SAMEA1", "PD_1"), ena_run("ERR1", "SAMEA1", "PD_1"),
+            ena_run("SRR3", "SAMN2", "my baboon", secondary_sample_accession="SRS2"),
+            ena_run("ERR4", "SAMEA3", "PD_3")]
+    rows = lookup("# list\nPD_1\t\tF\nSRS2\nSAMEA3\tthird\tM\n", *runs)
+    assert [(r["sample"], r["sex"], r["r1"]) for r in rows] == [
+        ("PD_1", "F", "https://ftp.x/ERR1_1.fastq.gz"),
+        ("PD_1", "F", "https://ftp.x/ERR2_1.fastq.gz"),
+        ("third", "M", "https://ftp.x/ERR4_1.fastq.gz"),
+        ("my_baboon", "", "https://ftp.x/SRR3_1.fastq.gz")]
+    # what it writes is a sample table
+    with open(tmp_path / "s.tsv", "w") as f:
+        SAMPLES._write(rows, f)
+    assert len(SAMPLES.read(tmp_path / "s.tsv")["PD_1"]["runs"]) == 2
+    # a study gives all its samples; more accessions than fit in one query
+    assert len(lookup("PRJEB1", *runs)) == 4
+    assert len(lookup("PD_1\nPD_3", *runs, batch=1)) == 3
+
+
+def test_unusable_runs_are_left_out_or_reported(capsys):
+    good = ena_run("ERR1", "SAMEA1", "A")
+    rna = {**ena_run("ERR2", "SAMEA1", "A"), "library_strategy": "RNA-Seq"}
+    single = ena_run("ERR3", "SAMEA2", "B", files=1)
+    bam_only = ena_run("ERR4", "SAMEA3", "C", files=0)
+    assert len(lookup("A", good, rna)) == 1
+    assert "ERR2 is RNA-Seq" in capsys.readouterr().err
+    assert len(lookup("A", good, rna, strategies=())) == 2
+    with pytest.raises(SAMPLES.SamplesError) as e:
+        lookup("A\nB\nC\nD", good, single, bam_only)
+    for text in ("ERR3 is not paired-end", "ERR4 has no FASTQ", "D: not found"):
+        assert text in str(e.value)
+    assert len(lookup("A\nB\nD", good, single, skip_missing=True)) == 1
+
+
+def test_ambiguous_names_are_refused():
+    runs = [ena_run("ERR1", "SAMEA1", "A"), ena_run("ERR2", "SAMEA2", "A", study="PRJEB2")]
+    with pytest.raises(SAMPLES.SamplesError, match="give accessions, or --study"):
+        lookup("A", *runs)
+    assert len(lookup("A", *runs, study="PRJEB2")) == 1
+    with pytest.raises(SAMPLES.SamplesError, match="both named A"):
+        lookup("SAMEA1\nSAMEA2", *runs)
+    # one individual submitted as two samples: named so on purpose
+    assert {r["sample"] for r in lookup("SAMEA1\tX\nSAMEA2\tX", *runs)} == {"X"}
+    with pytest.raises(SAMPLES.SamplesError, match="different sexes"):
+        lookup("SAMEA1\tX\tF\nSAMEA2\tX\tM", *runs)
+    for bad in ("A\tbad name", "A\t\tfemale", "\n"):
+        with pytest.raises(SAMPLES.SamplesError):
+            SAMPLES.read_identifiers([bad])
+
+
 # -- _gwfmodule (template) -----------------------------------------------
 
 def test_validate_fills_defaults_and_reports_all_errors():

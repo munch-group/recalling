@@ -25,13 +25,18 @@ tables (the lines are sorted by sample):
 
     samples.py from-panel supplementary_table_2.txt [--column BAM_FOLDER --value X] > samples.tsv
     samples.py from-ena filereport.tsv > samples.tsv
+    samples.py from-accessions ids.txt > samples.tsv
 
 `from-panel` reads the primate diversity panel's supplementary table 2 (one
 line per FASTQ file; sex from GENETIC_SEX); `from-ena` reads an ENA file
 report with the fields sample_alias, fastq_ftp, fastq_md5 and fastq_bytes,
 e.g. saved from
 https://www.ebi.ac.uk/ena/portal/api/filereport?accession=PRJEB59576&result=read_run&fields=sample_alias,fastq_ftp,fastq_md5,fastq_bytes
-Both turn the FTP paths into https URLs.
+`from-accessions` looks samples up at ENA (needs the network), which has the
+public runs of SRA too. ids.txt (`-`: stdin) has one line per sample: a
+sample name as submitted (PD_0199) or an accession of a sample (SAMEA...,
+SAMN..., ERS..., SRS...), run, experiment or study; and optionally, after
+tabs, the name to use and the sex. All turn the FTP paths into https URLs.
 """
 
 import argparse
@@ -162,26 +167,188 @@ def from_panel(path, column=None, value=None):
     return rows
 
 
+def _ena_run(row):
+    """The sample table's r1, r2, md5s and sizes of a line of an ENA report."""
+    files = (row["fastq_ftp"] or "").split(";")
+    md5s = (row["fastq_md5"] or "").split(";")
+    sizes = (row["fastq_bytes"] or "").split(";")
+    # paired runs: _1 and _2 (and sometimes an unpaired file first)
+    paired = [i for i, p in enumerate(files) if re.search(r"_[12]\.f(ast)?q\.gz$", p)]
+    if files == [""]:
+        raise SamplesError("has no FASTQ files at ENA")
+    if len(paired) != 2:
+        raise SamplesError("is not paired-end")
+    i, j = paired
+    return {"r1": _https(files[i]), "r2": _https(files[j]),
+            "r1_md5": md5s[i], "r2_md5": md5s[j],
+            "r1_bytes": sizes[i], "r2_bytes": sizes[j]}
+
+
 def from_ena(path):
     """An ENA file report: one line per run, paired files separated by ';'."""
     rows = []
     with open(path, newline="") as f:
         for row in csv.DictReader(f, delimiter="\t"):
-            files = row["fastq_ftp"].split(";")
-            md5s = row["fastq_md5"].split(";")
-            sizes = row["fastq_bytes"].split(";")
-            # paired runs: _1 and _2 (and sometimes an unpaired file first)
-            paired = [i for i, p in enumerate(files)
-                      if re.search(r"_[12]\.f(ast)?q\.gz$", p)]
-            if len(paired) != 2:
-                raise SamplesError(f"{path}: run {row.get('run_accession', '?')} "
-                                   f"is not paired-end: {row['fastq_ftp']}")
-            i, j = paired
-            rows.append({"sample": row["sample_alias"], "sex": "",
-                         "r1": _https(files[i]), "r2": _https(files[j]),
-                         "r1_md5": md5s[i], "r2_md5": md5s[j],
-                         "r1_bytes": sizes[i], "r2_bytes": sizes[j]})
+            try:
+                run = _ena_run(row)
+            except SamplesError as e:
+                raise SamplesError(
+                    f"{path}: run {row.get('run_accession', '?')} {e}") from None
+            rows.append({"sample": row["sample_alias"], "sex": "", **run})
     return rows
+
+
+ENA_SEARCH = "https://www.ebi.ac.uk/ena/portal/api/search"
+ENA_FIELDS = ["run_accession", "experiment_accession", "sample_accession",
+              "secondary_sample_accession", "study_accession",
+              "secondary_study_accession", "sample_alias", "library_strategy",
+              "instrument_platform", "fastq_ftp", "fastq_md5", "fastq_bytes"]
+# which field of ENA an accession is looked up in; anything else is a name
+ACCESSIONS = [
+    (re.compile(r"^SAM(EA|N|D)\d+$"), "sample_accession"),
+    (re.compile(r"^[ESD]RS\d+$"), "secondary_sample_accession"),
+    (re.compile(r"^[ESD]RR\d+$"), "run_accession"),
+    (re.compile(r"^[ESD]RX\d+$"), "experiment_accession"),
+    (re.compile(r"^PRJ[A-Z]{2}\d+$"), "study_accession"),
+    (re.compile(r"^[ESD]RP\d+$"), "secondary_study_accession"),
+]
+
+
+def _field(identifier):
+    for pattern, field in ACCESSIONS:
+        if pattern.match(identifier):
+            return field
+    return "sample_alias"
+
+
+def _ena_search(query, tries=5):
+    """The runs matching a query of ENA's portal, as dicts of ENA_FIELDS."""
+    # only needed here, not when the workflow is defined
+    import time
+    import urllib.error
+    import urllib.parse
+    import urllib.request
+    data = urllib.parse.urlencode({
+        "result": "read_run", "query": query, "fields": ",".join(ENA_FIELDS),
+        "format": "tsv", "limit": 0}).encode()
+    for attempt in range(1, tries + 1):
+        try:
+            with urllib.request.urlopen(ENA_SEARCH, data=data, timeout=120) as r:
+                text = r.read().decode()
+            return list(csv.DictReader(text.splitlines(), delimiter="\t"))
+        except (OSError, ValueError) as e:
+            status = getattr(e, "code", None)
+            hopeless = status is not None and status < 500 and status != 429
+            if hopeless or attempt == tries:
+                raise SamplesError(f"ENA's search failed: {e}") from None
+            print(f"ENA: {e}; trying again", file=sys.stderr)
+            time.sleep(2 ** attempt)
+
+
+def read_identifiers(lines):
+    """[(identifier, name or None, sex or '')] from lines `id [name [sex]]`."""
+    result = []
+    for n, line in enumerate(lines, start=1):
+        if not line.strip() or line.startswith("#"):
+            continue
+        cells = [c.strip() for c in line.rstrip("\r\n").split("\t")]
+        identifier, name, sex = (cells + ["", ""])[:3]
+        if not identifier or len(cells) > 3 or '"' in identifier:
+            raise SamplesError(f"line {n}: expected an accession or sample name, and "
+                               f"optionally a name and a sex, separated by tabs")
+        if name and not NAME.match(name):
+            raise SamplesError(f"line {n}: bad sample name {name!r}")
+        if sex not in ("", "F", "M"):
+            raise SamplesError(f"line {n}: sex must be F, M or empty, not {sex!r}")
+        result.append((identifier, name or None, sex))
+    if not result:
+        raise SamplesError("no accessions or sample names given")
+    return result
+
+
+def from_accessions(identifiers, strategies=("WGS",), study=None, skip_missing=False,
+                    search=_ena_search, batch=50):
+    """
+    The runs of samples given by accession or name (see read_identifiers),
+    looked up at ENA, which mirrors the public runs of SRA. Leaves out runs
+    that cannot be used and says so on stderr; a sample left with none, not
+    found or ambiguous is an error (or left out, with `skip_missing`).
+    """
+    by_field = {}
+    for identifier, _, _ in identifiers:
+        by_field.setdefault(_field(identifier), {})[identifier] = []
+    for field, found in by_field.items():
+        wanted = list(found)
+        for k in range(0, len(wanted), batch):
+            query = " OR ".join(f'{field}="{i}"' for i in wanted[k:k + batch])
+            for row in search(query):
+                if row[field] in found:
+                    found[row[field]].append(row)
+
+    problems, left_out, rows, owner = [], [], {}, {}
+    for identifier, name, sex in identifiers:
+        field = _field(identifier)
+        runs = by_field[field][identifier]
+        if study:
+            runs = [r for r in runs if study in (r["study_accession"],
+                                                 r["secondary_study_accession"])]
+        if not runs:
+            problems.append(f"{identifier}: not found at ENA"
+                            + (f" in {study}" if study else ""))
+            continue
+        accessions = sorted({r["sample_accession"] for r in runs})
+        if len(accessions) > 1 and (field == "sample_alias" or name):
+            studies = sorted({r["study_accession"] for r in runs})
+            problems.append(f"{identifier}: {len(accessions)} samples "
+                            f"({', '.join(accessions[:5])}; {', '.join(studies[:5])}): "
+                            + ("give accessions, or --study" if field == "sample_alias"
+                               else "they cannot all be named " + name))
+            continue
+        used, reasons = 0, {}
+        for r in runs:
+            run = r["run_accession"]
+            try:
+                if strategies and r["library_strategy"] not in strategies:
+                    raise SamplesError(f"is {r['library_strategy'] or 'of unknown strategy'}, "
+                                       f"not {' or '.join(strategies)} (see --strategy)")
+                if r["instrument_platform"] != "ILLUMINA":
+                    raise SamplesError(f"is {r['instrument_platform']}, not ILLUMINA")
+                files = _ena_run(r)
+            except SamplesError as e:
+                reasons.setdefault(str(e), []).append(run)
+                continue
+            sample = name or re.sub(r"[^A-Za-z0-9_.-]+", "_",
+                                    r["sample_alias"] or r["sample_accession"])
+            # one name for several samples only if the list says so
+            first = owner.setdefault(sample, (r["sample_accession"], bool(name)))
+            if first[0] != r["sample_accession"] and not (name and first[1]):
+                raise SamplesError(f"{first[0]} and {r['sample_accession']} are both "
+                                   f"named {sample}: give them names in the list")
+            row = {"sample": sample, "sex": sex, **files}
+            if rows.setdefault(run, row) != row:
+                raise SamplesError(f"run {run} is in the list twice, with different "
+                                   f"names or sexes")
+            used += 1
+        (left_out if used else problems).extend(
+            f"{identifier}: {bad[0]} {reason}"
+            + (f" (and {len(bad) - 1} more runs)" if len(bad) > 1 else "")
+            for reason, bad in reasons.items())
+    for text in left_out:
+        print(f"left out: {text}", file=sys.stderr)
+    if problems and not skip_missing:
+        raise SamplesError("no usable runs for some samples (--skip-missing leaves them "
+                           "out):\n  " + "\n  ".join(problems))
+    for text in problems:
+        print(f"skipped: {text}", file=sys.stderr)
+    if not rows:
+        raise SamplesError("no usable runs")
+    sexes = {}
+    for row in rows.values():
+        if sexes.setdefault(row["sample"], row["sex"]) != row["sex"]:
+            raise SamplesError(f"{row['sample']} is given different sexes")
+    size = sum(int(r["r1_bytes"]) + int(r["r2_bytes"]) for r in rows.values())
+    print(f"{len(sexes)} samples, {len(rows)} runs, {size / 1e9:.1f} GB", file=sys.stderr)
+    return [rows[run] for run in sorted(rows)]
 
 
 def main(argv=None):
@@ -194,6 +361,15 @@ def main(argv=None):
     p.add_argument("--value", help="... having this value")
     p = sub.add_parser("from-ena", help="from an ENA file report")
     p.add_argument("table")
+    p = sub.add_parser("from-accessions",
+                       help="from sample names or SRA/ENA accessions (asks ENA)")
+    p.add_argument("list", help="file (-: stdin) with an accession or sample name per "
+                                "line, and optionally the name to use and the sex (tabs)")
+    p.add_argument("--strategy", action="append",
+                   help="library strategy to use (default WGS; repeatable; 'any': all)")
+    p.add_argument("--study", help="only runs of this study (e.g. PRJEB59576)")
+    p.add_argument("--skip-missing", action="store_true",
+                   help="leave out samples without usable runs instead of failing")
     p = sub.add_parser("check", help="read a sample table and report problems")
     p.add_argument("table")
     args = parser.parse_args(argv)
@@ -203,6 +379,20 @@ def main(argv=None):
         _write(from_panel(args.table, args.column, args.value), sys.stdout)
     elif args.command == "from-ena":
         _write(from_ena(args.table), sys.stdout)
+    elif args.command == "from-accessions":
+        strategies = args.strategy or ["WGS"]
+        try:
+            if args.list == "-":
+                identifiers = read_identifiers(sys.stdin)
+            else:
+                with open(args.list) as f:
+                    identifiers = read_identifiers(f)
+            rows = from_accessions(identifiers,
+                                   () if "any" in strategies else strategies,
+                                   args.study, args.skip_missing)
+        except SamplesError as e:
+            sys.exit(f"error: {e}")
+        _write(rows, sys.stdout)
     else:
         samples = read(args.table)
         print(f"{len(samples)} samples, "

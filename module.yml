@@ -2,11 +2,11 @@
 # people) which module to use for a task. Keep it in step with SCHEMA and
 # docs/ when the module changes; the version comes from pixi.toml.
 summary: read mapping, sex-aware variant calling and joint genotyping with GATK
-tasks: [read mapping, variant calling, genotyping, joint genotyping, GATK, HaplotypeCaller, bwa, sex check, gVCF]
+tasks: [read mapping, variant calling, genotyping, joint genotyping, GATK, HaplotypeCaller, bwa, sex check, gVCF, SRA download, ENA download]
 status: new
 inputs:
   - reference FASTA (path or URL, with checksums)
-  - sample table (sample, sex, r1, r2, checksums; local FASTQs or URLs such as ENA)
+  - sample table (sample, sex, r1, r2, checksums; local FASTQs or URLs); scripts/samples.py from-accessions makes it from SRA/ENA accessions or sample names
   - regions table, committed after the sex check
 outputs:
   - per-sample BAMs and gVCFs; sex/samples.tsv (sex check)

@@ -2,7 +2,7 @@
 
 Read mapping, sex-aware variant calling and joint genotyping with GATK as a gwf module
 
-From reads (local FASTQs or URLs, e.g. ENA) to a cohort's genotypes at all
+From reads (local FASTQs, URLs, or SRA/ENA accessions and sample names) to a cohort's genotypes at all
 sites: bwa mem mapping, duplicate removal, HaplotypeCaller with the ploidy of
 each region set by the sample's genetic sex (X, Y, PAR, mitochondria), and
 GenomicsDB joint genotyping. It is the pipeline the primate diversity panel

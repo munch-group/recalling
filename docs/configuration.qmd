@@ -91,7 +91,40 @@ Tab-separated, one line per sequencing run (a pair of gzipped FASTQs):
 `scripts/samples.py` makes one from the panel's supplementary table 2
 (`from-panel`, with `--column BAM_FOLDER --value <species folder>` to pick a
 cohort) or from an ENA file report (`from-ena`; the URL is in the script).
-Both use https URLs and fill in md5 sums and sizes.
+Both use https URLs and fill in md5 sums and sizes. To start from sample
+names or accessions, see below.
+
+### Samples from SRA or ENA
+
+`from-accessions` makes the sample table from a list of samples. It needs the
+network, so run it once, before the workflow, and commit the table:
+
+```bash
+python scripts/samples.py from-accessions samples.txt > config/samples.tsv
+```
+
+`samples.txt` has one line per sample: a sample name as it was submitted, or
+an accession of a sample, run, experiment or whole study. A name to use
+instead of the submitted one and the sex can follow, separated by tabs:
+
+```
+PD_0199
+SAMEA112482953		F
+SAMN23795104	my_name	M
+```
+
+It looks the runs up at ENA, which also has the public runs of SRA, and the
+`reads` step then downloads their FASTQs from there.
+
+- **Names are not unique.** A name used for samples in several studies is an
+  error: add `--study PRJEB59576`, or give accessions.
+- **Only paired Illumina runs of strategy WGS are used**; `--strategy WGA`
+  (repeatable) or `--strategy any` changes the strategy. Runs left out of a
+  sample are reported.
+- **A sample without usable runs is an error**, or left out with
+  `--skip-missing`. Some runs have no FASTQs at ENA, only the submitted BAM,
+  and very new SRA runs may not have arrived there yet.
+- The jobs of the `reads` step need access to `ftp.sra.ebi.ac.uk`.
 
 ## The regions table
 
