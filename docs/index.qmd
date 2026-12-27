@@ -36,7 +36,8 @@ versions (GATK 4.4.0.0, Picard 3.1.1, bwa 0.7.17, samtools 1.19.2, BBMap
 
 1. **Map.** For each reference: download, optional masking, contigs under
    1 kb dropped, indexes. For each sample: FASTQs (downloaded and
-   md5-checked, or local) to an unmapped BAM, split into shards, adapters
+   md5-checked, local, or [extracted from
+   BAMs](configuration.qmd#reads-from-bams)) to an unmapped BAM, split into shards, adapters
    marked, mapped with bwa mem and merged with MergeBamAlignment; shards
    merged, duplicates removed, sorted. Depth per region.
 2. **Check sexes and regions.** Calling needs the ploidy of every region

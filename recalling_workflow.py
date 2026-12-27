@@ -18,7 +18,8 @@ that gwf knows every target and output when the workflow is defined:
   it, drops contigs shorter than `min_contig_length` and indexes it (bwa,
   samtools, GATK dictionary); `regions` drafts a regions table from it.
 - per analysis (a cohort of samples on one reference) and sample: `download`
-  gets the FASTQs given as URLs, `max_downloads` samples at a time; `reads`
+  gets the FASTQs given as URLs, `max_downloads` samples at a time; `extract`
+  makes FASTQs from reads given as BAMs; `reads`
   concatenates runs, makes an unmapped BAM
   and splits it into shards; `map` marks adapters and maps each shard
   (bwa mem, MergeBamAlignment); `bam` merges the shards, removes duplicates
@@ -81,8 +82,8 @@ sample_table = _load(COMPONENT_DIR / "scripts" / "samples.py", "_recalling_sampl
 DEFAULT_PREFIX = "recalling"
 DEFAULT_OUTPUT_DIR = "steps/recalling"
 
-STEPS = ("reference", "regions", "download", "reads", "map", "bam", "coverage", "sex",
-         "call", "genotype", "concat")
+STEPS = ("reference", "regions", "download", "extract", "reads", "map", "bam",
+         "coverage", "sex", "call", "genotype", "concat")
 
 #: Default gwf options per step (from the panel's workflow; `map` and `call`
 #: ran on one core there).
@@ -90,6 +91,7 @@ DEFAULT_RESOURCES = {
     "reference": dict(cores=1, memory="16g", walltime="1-00:00:00"),
     "regions": dict(cores=1, memory="1g", walltime="00:10:00"),
     "download": dict(cores=1, memory="2g", walltime="2-00:00:00"),
+    "extract": dict(cores=4, memory="8g", walltime="1-00:00:00"),
     "reads": dict(cores=1, memory="8g", walltime="2-00:00:00"),
     "map": dict(cores=1, memory="16g", walltime="1-00:00:00"),
     "bam": dict(cores=1, memory="16g", walltime="2-12:00:00"),
@@ -448,17 +450,45 @@ def queue_downloads(m, downloads, limit):
     return after
 
 
-def reads(m, name, sample, fetched, n_shards, directory, settings, options):
+def extract(m, files, directory, settings, options):
+    """
+    The reads of a sample's BAMs as paired FASTQs (scripts/extract_reads.sh):
+    `files` is [(bam, md5, r1, r2)].
+    """
+    script = m.script("extract_reads.sh")
+    threads = max(int(options.get("cores") or 1) - 1, 0)
+    lines = []
+    for path, md5, r1, r2 in files:
+        if md5:
+            lines.append(_check_sum(_q(path), md5))
+        lines.append(f"{m.run} bash {script} {_q(path)} {r1} {r2} $tmp {threads}")
+    body = "\n".join(lines)
+    spec = f"""
+{m.stamp(script)}
+set -euo pipefail
+{_scratch(settings, f"{directory}/tmp")}
+mkdir -p {os.path.dirname(files[0][2])}
+{body}
+"""
+    return AnonymousTarget(inputs={"bams": [path for path, _, _, _ in files]},
+                           outputs={"fastqs": [p for _, _, *pair in files for p in pair]},
+                           options=options, spec=spec, working_dir=m.workdir)
+
+
+def reads(m, name, sample, fetched, extracted, n_shards, directory, settings, options):
     """
     The sample's FASTQs (md5-checked if given), runs concatenated, as an
     unmapped BAM (picard FastqToSam) split into `n_shards` shards. `fetched`
-    has the paths of downloaded FASTQs by URL; they are emptied once used.
+    has the paths of downloaded FASTQs by URL, `extracted` those made from
+    BAMs; both are emptied once used.
     """
     work = f"{directory}/work"
     shards = [f"{directory}/shards/unmapped_{k:04d}.bam" for k in range(1, n_shards + 1)]
     lines, inputs, files = [], {}, {"r1": [], "r2": []}
     if fetched:
         lines.append(_check_downloaded(list(fetched.values())))
+    if extracted:
+        lines.append(_check_not_emptied(extracted, os.path.dirname(extracted[0])))
     for i, run in enumerate(sample["runs"], start=1):
         for r in ("r1", "r2"):
             path, md5 = run[r], run[f"{r}_md5"]
@@ -481,7 +511,7 @@ def reads(m, name, sample, fetched, n_shards, directory, settings, options):
     moves = "\n".join(f"mv {work}/split/shard_{k:04d}.bam {s}"
                       for k, s in enumerate(shards, start=1))
     empty = ("" if settings["keep_intermediate"]
-             else _empty_keeping_time(list(fetched.values())))
+             else _empty_keeping_time([*fetched.values(), *extracted]))
     spec = f"""
 {m.stamp()}
 set -euo pipefail
@@ -781,7 +811,7 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
                                      f"run{i}_{r.upper()}.fastq.gz"),
                       run[f"{r}_bytes"], run[f"{r}_md5"])
                      for i, run in enumerate(sample["runs"], start=1)
-                     for r in ("r1", "r2") if sample_table.is_url(run[r])]
+                     for r in ("r1", "r2") if run[r] and sample_table.is_url(run[r])]
             if files:
                 downloads[name, sname] = files
     waits = dict(zip(downloads, queue_downloads(m, list(downloads.values()),
@@ -806,7 +836,14 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
         bams, coverages = {}, {}
         for sname, sample in samples.items():
             d = m.path(name, "samples", sname)
-            for run in sample["runs"]:
+            from_bams = []
+            for i, run in enumerate(sample["runs"], start=1):
+                if run["bam"]:
+                    run["r1"], run["r2"] = (f"{d}/fastq/run{i}_{r}.fastq.gz"
+                                            for r in ("R1", "R2"))
+                    from_bams.append((_root_path(m, run["bam"]), run["bam_md5"],
+                                      run["r1"], run["r2"]))
+                    continue
                 for r in ("r1", "r2"):
                     run[r] = _root_path(m, run[r])
             gb = settings["gigabytes_per_shard"]
@@ -816,8 +853,13 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
                 add("download", [name, sname],
                     download(m, downloads[name, sname], waits[name, sname],
                              resources("download", analysis)))
+            extracted = []
+            if from_bams:
+                extracted = add("extract", [name, sname],
+                                extract(m, from_bams, d, settings,
+                                        resources("extract", analysis))).outputs["fastqs"]
             got = add("reads", [name, sname],
-                      reads(m, sname, sample, fetched, n_shards, d, settings,
+                      reads(m, sname, sample, fetched, extracted, n_shards, d, settings,
                             resources("reads", analysis)))
             unmapped = got.outputs["shards"]
             mapped = []

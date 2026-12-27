@@ -80,7 +80,8 @@ can also be given per analysis:
 
 ## The sample table
 
-Tab-separated, one line per sequencing run (a pair of gzipped FASTQs):
+Tab-separated, one line per sequencing run (a pair of gzipped FASTQs, or a BAM
+to take the reads from):
 
 | Column | Meaning |
 |:---|:---|
@@ -89,6 +90,8 @@ Tab-separated, one line per sequencing run (a pair of gzipped FASTQs):
 | `r1`, `r2` | the FASTQs: paths (relative to the table) or URLs to download |
 | `r1_md5`, `r2_md5` | optional md5 sums, checked |
 | `r1_bytes`, `r2_bytes` | file sizes, for the number of shards; required for URLs |
+| `bam` | the path of a BAM, instead of `r1` and `r2`: see [Reads from BAMs](#reads-from-bams) |
+| `bam_md5` | optional md5 sum, checked |
 
 `scripts/samples.py` makes one from the panel's supplementary table 2
 (`from-panel`, with `--column BAM_FOLDER --value <species folder>` to pick a
@@ -133,6 +136,38 @@ It looks the runs up at ENA, which also has the public runs of SRA, and the
   and very new SRA runs may not have arrived there yet.
 - The jobs of the `download` step need access to `ftp.sra.ebi.ac.uk`.
 
+### Reads from BAMs
+
+Samples that exist only as BAMs, mapped to any reference, are mapped anew
+from their reads. Give the BAM instead of the FASTQs:
+
+```
+sample	sex	r1	r2	bam
+A	F	reads/A_1.fastq.gz	reads/A_2.fastq.gz	
+B	M			/path/to/B.bam
+```
+
+(Without FASTQs in the table, leave out the columns `r1` and `r2`.) The
+`extract` step then makes FASTQs from the BAM, and everything after it is the
+same as for other samples. A sample can have several BAMs, or both kinds of
+lines.
+
+- **Every read is used once, as it was sequenced**: also duplicates, unmapped
+  reads and reads that failed vendor checks. If a recalibrated BAM still has
+  the original qualities (the `OQ` tag), these are used.
+- **Only what is in the BAM can be recovered.** If reads were removed from it
+  (duplicates, unmapped reads, those outside some regions), they are missing
+  here too. Reads without their mate are left out; the log of the step says
+  how many. More than a tenth of them is an error.
+- **One sample per BAM**: a BAM with read groups of several samples (`SM`) is
+  an error. The name in the BAM is not used, only that in the table.
+- **Disk space**: the FASTQs are about as large as the BAM, and so are the
+  temporary files. `reads` empties the FASTQs once it has used them, unless
+  `keep_intermediate` is true. The BAM itself is never changed. Extraction
+  jobs are not limited like downloads: with many large BAMs, add samples to
+  the table in portions.
+- CRAMs are not supported.
+
 ### Downloads
 
 FASTQs given as URLs are downloaded by the `download` step, one job per
@@ -167,7 +202,7 @@ page](index.qmd)).
 
 ## Resources
 
-Every step (`reference`, `regions`, `download`, `reads`, `map`, `bam`, `coverage`,
+Every step (`reference`, `regions`, `download`, `extract`, `reads`, `map`, `bam`, `coverage`,
 `sex`, `call`, `genotype`, `concat`) takes gwf options (`cores`, `memory`,
 `walltime`, `account`, ...), module-wide or per analysis; the analysis's own
 win. The defaults are the panel's (`DEFAULT_RESOURCES` in

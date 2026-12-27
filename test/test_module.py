@@ -7,6 +7,7 @@ template) and change the rest to fit your analysis.
 """
 
 import contextlib
+import gzip
 import hashlib
 import http.server
 import importlib.util
@@ -98,7 +99,7 @@ def test_example_targets(tmp_path):
     # 4 samples in 2 shards; 3 calls per sample (batch 0 diploid, batch 1
     # diploid and haploid); classes: batch 0 2/2 in 7 chunks (chr1 3, chr2 2,
     # 3 scaffolds in groups of 2), PAR 1, X 2, Y 1, M 1
-    assert counts == {"reference": 1, "regions": 1, "reads": 4, "map": 8, "bam": 4,
+    assert counts == {"reference": 1, "regions": 1, "extract": 1, "reads": 4, "map": 8, "bam": 4,
                       "coverage": 4, "sex": 1, "call": 12, "genotype": 12,
                       "concat": 5}
 
@@ -171,7 +172,8 @@ def test_without_sexes_the_analysis_stops_after_the_sex_check(tmp_path):
     section = example_section()
     table = (ROOT / "data/example/samples.tsv").read_text().replace("\tM\t", "\t\t")
     (tmp_path / "samples.tsv").write_text(table)
-    for f in (ROOT / "data/example").glob("*.fastq.gz"):
+    for f in [*(ROOT / "data/example").glob("*.fastq.gz"),
+              *(ROOT / "data/example").glob("*.bam")]:
         (tmp_path / f.name).symlink_to(f)
     section["analyses"][0]["samples"] = str(tmp_path / "samples.tsv")
     gwf, targets = build(tmp_path, section)
@@ -301,7 +303,8 @@ def test_downloads_are_capped(tmp_path):
 def test_local_reads_have_no_download_step(tmp_path):
     _, targets = build(tmp_path)
     assert "download" not in targets
-    assert all("fastq/" not in t.spec for t in targets["reads"])
+    assert all("fastq/" not in t.spec for t in targets["reads"]
+               if t.name != "mod_reads_example_M2")  # has a BAM
 
 
 @pytest.mark.parametrize("walltime, seconds", [
@@ -482,6 +485,97 @@ def test_regions_table_errors(tmp_path):
     p.write_text("\t".join(REGIONS.COLUMNS) + "\na\ta\t5\t5\t0\t2\t2\n")
     with pytest.raises(REGIONS.RegionsError, match="less than end"):
         REGIONS.read(p)
+
+
+def test_reads_are_extracted_from_bams(tmp_path):
+    _, targets = build(tmp_path)
+    extract, = targets["extract"]
+    assert extract.name == "mod_extract_example_M2"
+    assert [Path(p).name for p in extract.inputs["bams"]] == ["M2_run2.bam"]
+    fastqs = [f"steps/mod/example/samples/M2/fastq/run2_{r}.fastq.gz" for r in ("R1", "R2")]
+    assert extract.outputs["fastqs"] == fastqs
+    reads = next(t for t in targets["reads"] if t.name == "mod_reads_example_M2")
+    assert [reads.inputs["run2_r1"], reads.inputs["run2_r2"]] == fastqs
+    assert reads.inputs["run1_r1"].endswith("data/example/M2_run1_R1.fastq.gz")
+    for f in fastqs:  # emptied after use; the user's own files never are
+        assert f": > {f} " in reads.spec
+    assert reads.spec.count(": > ") == 2
+    section = example_section()
+    section["analyses"][0]["keep_intermediate"] = True
+    _, targets = build(tmp_path, section)
+    assert all(": > " not in t.spec for t in targets["reads"])
+
+
+def test_bam_lines_of_the_sample_table(tmp_path):
+    (tmp_path / "a.bam").write_bytes(b"x" * 1000)
+    columns = ["sample", "sex", "bam", "bam_md5"]
+    md5 = "b095ebf1af89b33eda147cecd7d7486e"
+    t = write_table(tmp_path / "s.tsv", [["A", "F", "a.bam", md5]], columns)
+    sample = SAMPLES.read(t)["A"]
+    assert sample["runs"][0]["bam"] == str(tmp_path / "a.bam")
+    assert SAMPLES.total_bytes(sample) == 1000
+    section = example_section()
+    section["analyses"] = [{"name": "x", "reference": "sim", "samples": t}]
+    assert md5 in build(tmp_path, section)[1]["extract"][0].spec
+    for bad in ("https://example.org/a.bam", "a.cram"):
+        write_table(tmp_path / "s.tsv", [["A", "F", bad, ""]], columns)
+        with pytest.raises(SAMPLES.SamplesError, match="path of a .bam file"):
+            SAMPLES.read(t)
+    columns = ["sample", "sex", "r1", "r2", "bam"]
+    write_table(tmp_path / "s.tsv", [["A", "F", "1.fq", "2.fq", "a.bam"]], columns)
+    with pytest.raises(SAMPLES.SamplesError, match="not both"):
+        SAMPLES.read(t)
+    write_table(tmp_path / "s.tsv", [["A", "F", "", "", ""]], columns)
+    with pytest.raises(SAMPLES.SamplesError, match="r1 is empty"):
+        SAMPLES.read(t)
+
+
+TOOLS = ROOT / ".pixi/envs/tool/bin"
+
+
+@pytest.mark.skipif(not (TOOLS / "samtools").exists(),
+                    reason="the tool environment is not installed")
+def test_extracted_reads_are_the_sequenced_reads(tmp_path):
+    def run(name, records, groups=("M",)):
+        header = ["@HD\tVN:1.6", "@SQ\tSN:c\tLN:1000"]
+        header += [f"@RG\tID:{g}\tSM:{g}" for g in groups]
+        (tmp_path / "x.sam").write_text("\n".join(header + records) + "\n")
+        env = dict(os.environ, PATH=f"{TOOLS}:{os.environ['PATH']}")
+        subprocess.run(["samtools", "view", "-b", "-o", "x.bam", "x.sam"], cwd=tmp_path,
+                       env=env, check=True)
+        (tmp_path / name).mkdir()
+        done = subprocess.run(
+            ["bash", ROOT / "scripts/extract_reads.sh", "x.bam", f"{name}/1.fastq.gz",
+             f"{name}/2.fastq.gz", ".", "0"], cwd=tmp_path, env=env,
+            capture_output=True, text=True)
+        found = [(tmp_path / name / f"{k}.fastq.gz") for k in (1, 2)]
+        return done, [gzip.open(f, "rt").read().splitlines() if f.exists() else None
+                      for f in found]
+
+    def record(name, flag, cigar, seq, qual, *tags):
+        place = ["*", "0", "0", "*", "*", "0"] if flag & 4 else ["c", "9", "60", cigar, "=", "9"]
+        return "\t".join([name, str(flag), *place, "0", seq, qual, *tags])
+
+    records = [
+        record("a", 99, "4M", "AACG", "IIII", "OQ:Z:ABCD"),  # original qualities
+        record("a", 147, "4M", "AACG", "IIII", "OQ:Z:ABCD"),  # reverse strand
+        record("a", 99 + 256, "2H2M", "CG", "II"),  # secondary, clipped
+        record("a", 147 + 2048, "2M2H", "AA", "II"),  # supplementary
+        *(record(f"d{i}", flag + 1024 + 512, "4M", "ACCC", "IIII")  # duplicate, QC fail
+          for i in range(9) for flag in (99, 147)),
+        record("u", 77, "*", "TTTT", "ABCD"), record("u", 141, "*", "GGGG", "ABCD"),
+        record("alone", 99, "4M", "ACGT", "IIII")]
+    done, (r1, r2) = run("good", records)
+    assert done.returncode == 0 and "23 reads, of which 1 left out" in done.stderr
+    assert r1[::4] == r2[::4] and len(r1) == len(r2) == 4 * 11
+    at = r1.index("@a")
+    assert (r1[at + 1], r1[at + 3], r2[at + 1], r2[at + 3]) == ("AACG", "ABCD", "CGTT", "DCBA")
+    assert "@u" in r1
+
+    done, found = run("mixed", records, groups=("M", "N"))
+    assert done.returncode == 1 and "2 samples" in done.stderr and found == [None, None]
+    done, found = run("single", [record(f"s{i}", 0, "4M", "ACGT", "IIII") for i in range(5)])
+    assert done.returncode == 1 and "paired reads" in done.stderr and found == [None, None]
 
 
 def test_sample_table_errors(tmp_path):

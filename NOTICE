@@ -19,4 +19,5 @@ rather than per calling batch; HaplotypeCaller reads the whole BAM with
 intervals rather than a subset made with samtools view; GenomicsDB
 workspaces are built and genotyped in one job; all genotyping jobs use the
 panel's GenotypeGVCFs allele limits; Java heaps follow the targets' memory;
-depth per region comes from samtools bedcov.
+depth per region comes from samtools bedcov; reads can also be taken from
+existing BAMs (scripts/extract_reads.sh), which the original does not do.

@@ -2,9 +2,11 @@
 The sample table: which reads belong to which sample, and each sample's sex.
 
 A tab-separated file with a header line, one line per sequencing run (a
-pair of FASTQ files):
+pair of FASTQ files, or a BAM file to take the reads from):
 
-    sample  sex  r1  r2  r1_md5  r2_md5  r1_bytes  r2_bytes
+    sample  sex  r1  r2  r1_md5  r2_md5  r1_bytes  r2_bytes  bam  bam_md5
+
+Only `sample`, and `r1` and `r2` or `bam`, are needed.
 
 - `sample`: the sample's name (letters, digits, `_`, `.`, `-`). A sample
   with several runs has several lines; its runs are concatenated.
@@ -18,6 +20,9 @@ pair of FASTQ files):
   (and for local files too).
 - `r1_bytes`, `r2_bytes` (optional for local files): file sizes, used to
   choose the number of mapping shards. Required for URLs.
+- `bam`: a BAM file of paired reads, instead of `r1` and `r2` (empty then): a
+  path. The `extract` target makes FASTQ files from it. `bam_md5` (optional)
+  is its md5.
 
 recalling_workflow.py imports this file when the workflow is defined.
 Standard library only. As a program it makes a sample table from other
@@ -46,7 +51,8 @@ import re
 import sys
 
 COLUMNS = ["sample", "sex", "r1", "r2", "r1_md5", "r2_md5", "r1_bytes", "r2_bytes"]
-REQUIRED = ["sample", "r1", "r2"]
+#: Columns for reads in BAM files, which the converters below do not write.
+BAM_COLUMNS = ["bam", "bam_md5"]
 URL = re.compile(r"^(https?|ftp)://")
 NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 MD5 = re.compile(r"^[0-9a-f]{32}$")
@@ -63,21 +69,24 @@ def is_url(value):
 def read(path):
     """
     {sample: {"sex": 'F'|'M'|None, "runs": [run, ...]}} in the table's order;
-    each run a dict with r1, r2 (local paths made relative to the table's
-    folder are returned as absolute paths), md5s and bytes (None if not given).
+    each run a dict with r1, r2, bam (local paths made relative to the table's
+    folder are returned as absolute paths), md5s and bytes (None if not
+    given). A run has either r1 and r2 or bam.
     """
     base = os.path.dirname(os.path.abspath(path))
     samples = {}
     with open(path, newline="") as f:
         reader = csv.DictReader(f, delimiter="\t")
         fields = reader.fieldnames or []
-        missing = [c for c in REQUIRED if c not in fields]
+        reads = ["bam"] if "bam" in fields else ["r1", "r2"]
+        missing = [c for c in ["sample", *reads] if c not in fields]
         if missing:
             raise SamplesError(f"{path}: missing column(s) {', '.join(missing)}")
-        unknown = [c for c in fields if c not in COLUMNS]
+        allowed = COLUMNS + BAM_COLUMNS
+        unknown = [c for c in fields if c not in allowed]
         if unknown:
             raise SamplesError(f"{path}: unknown column(s) {', '.join(unknown)} "
-                               f"(allowed: {' '.join(COLUMNS)})")
+                               f"(allowed: {' '.join(allowed)})")
         for n, row in enumerate(reader, start=2):
             row = {k: (v or "").strip() for k, v in row.items() if k}
             where = f"{path}, line {n}"
@@ -87,9 +96,22 @@ def read(path):
             sex = row.get("sex") or None
             if sex not in (None, "F", "M"):
                 raise SamplesError(f"{where}: sex must be F, M or empty, not {sex!r}")
-            run = {}
+            run = {"r1": None, "r2": None, "bam": row.get("bam") or None}
+            if run["bam"]:
+                if row.get("r1") or row.get("r2"):
+                    raise SamplesError(f"{where}: give r1 and r2, or bam, not both")
+                if is_url(run["bam"]) or not run["bam"].endswith(".bam"):
+                    raise SamplesError(f"{where}: bam must be the path of a .bam file, "
+                                       f"not {run['bam']!r}")
+                run["bam"] = os.path.normpath(os.path.join(base, run["bam"]))
+            run["bam_md5"] = row.get("bam_md5") or None
+            if run["bam_md5"] is not None and not MD5.match(run["bam_md5"]):
+                raise SamplesError(f"{where}: bam_md5 is not an md5 sum")
             for r in ("r1", "r2"):
-                value = row[r]
+                if run["bam"]:
+                    run[f"{r}_md5"] = run[f"{r}_bytes"] = None
+                    continue
+                value = row.get(r)
                 if not value:
                     raise SamplesError(f"{where}: {r} is empty")
                 run[r] = value if is_url(value) else os.path.normpath(
@@ -114,9 +136,15 @@ def read(path):
 
 
 def total_bytes(sample):
-    """Total size of a sample's FASTQ files: given, or of the local files."""
+    """
+    Total size of a sample's FASTQ files: given, or of the local files. A BAM
+    file counts as is: it is about as large as its reads as gzipped FASTQ.
+    """
     total = 0
     for run in sample["runs"]:
+        if run["bam"]:
+            total += os.path.getsize(run["bam"])
+            continue
         for r in ("r1", "r2"):
             size = run[f"{r}_bytes"]
             if size is None:

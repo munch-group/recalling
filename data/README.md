@@ -8,7 +8,8 @@
   (40 kb, the first 8 kb pseudoautosomal), chrY (10 kb, without the PAR),
   chrM (4 kb) and a 600 bp contig the module drops.
 - reads (2 x 100 bp, 8x) of two females (F1, F2) and two males (M1, M2;
-  M2 in two runs), with shared SNPs; `samples.tsv` lists them.
+  M2 in two runs, the second as a BAM, made by `example/make_bam.sh`), with
+  shared SNPs; `samples.tsv` lists them.
 - `regions.tsv`: the regions table: autosomes and scaffolds in batch 0
   (2/2), the PAR (2/2), the rest of chrX (2/1), chrY (0/1) and chrM (1/1)
   in batch 1.

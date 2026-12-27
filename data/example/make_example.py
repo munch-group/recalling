@@ -11,7 +11,8 @@ drops (min_contig_length: 1000). Each sample has two haplotypes with shared
 SNPs (one site per 500 bp, alternative allele frequency 0.5): females carry
 two X's; males an X and a Y, whose PAR is the X's, so their reads from it
 map to chrX. The mitochondria are haploid. Reads: 2 x 100 bp, fragments of
-300 +- 30 bp, 4x per haplotype, 0.2% errors. M2 is sequenced in two runs.
+300 +- 30 bp, 4x per haplotype, 0.2% errors. M2 is sequenced in two runs. The
+second is used as a BAM: run make_bam.sh after this, which makes it.
 """
 
 import gzip
@@ -25,6 +26,7 @@ CONTIGS = [("chr1", 60_000), ("chr2", 30_000), ("scaffold_1", 3_000),
 PAR = 8_000
 SAMPLES = {"F1": "F", "F2": "F", "M1": "M", "M2": "M"}
 RUNS = {"M2": 2}
+AS_BAM = "M2_run2"
 READ, FRAGMENT, SD, DEPTH, ERROR = 100, 300, 30, 4, 0.002
 COMPLEMENT = str.maketrans("ACGT", "TGCA")
 
@@ -50,7 +52,7 @@ def main(out):
                 seq[p] = alt
         return "".join(seq)
 
-    lines = ["sample\tsex\tr1\tr2"]
+    lines = ["sample\tsex\tr1\tr2\tbam"]
     for sample, sex in SAMPLES.items():
         pieces = []  # haploid sequences to sample reads from
         for _ in range(2):
@@ -87,7 +89,8 @@ def main(out):
                 with gzip.GzipFile(out / name, "wb", mtime=0) as f:
                     for i, pair in enumerate(part):
                         f.write(f"@{tag}:{i}\n{noisy(pair[k])}\n+\n{'I' * READ}\n".encode())
-            lines.append(f"{sample}\t{sex}\t{files[0]}\t{files[1]}")
+            lines.append(f"{sample}\t{sex}\t\t\t{tag}.bam" if tag == AS_BAM
+                         else f"{sample}\t{sex}\t{files[0]}\t{files[1]}\t")
     (out / "samples.tsv").write_text("\n".join(lines) + "\n")
 
     regions = [("chr1", "chr1", 0, 60_000, 0, 2, 2), ("chr2", "chr2", 0, 30_000, 0, 2, 2)]

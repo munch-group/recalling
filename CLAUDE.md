@@ -47,13 +47,16 @@ Kasper does that. Give the commands instead.
   for the one `max_downloads` before it. Only samples with files missing are
   chained, at definition time, or a rerun of one would repeat all behind it;
   and the job exits 0 when incomplete, or Slurm's afterok would block them.
+- Reads given as BAMs: `extract` (scripts/extract_reads.sh) makes the FASTQs
+  that `reads` would otherwise get from the user or `download`. One script,
+  so one start of the pixi environment per BAM (it can take half a minute).
 - gwf reruns a target whose output is missing, so intermediates cannot be
   deleted. `reads`, `bam` and `concat` instead empty the FASTQs/shards/chunks keeping their
   mtimes (`keep_intermediate: false`), and targets reading them refuse
   empty files with a message to delete them.
 - Specs run under /bin/sh with `set -u`: never expand a variable that may be
   unset (e.g. `$SLURM_JOB_ID`) outside `${VAR:-}` or a guarded branch.
-- The smoke run (52 targets on data/example, made by make_example.py) takes
+- The smoke run (53 targets on data/example, made by make_example.py and make_bam.sh) takes
   a few minutes.
 
 ## Rules (they keep results reproducible)
