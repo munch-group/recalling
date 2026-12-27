@@ -16,6 +16,7 @@ website:
         - configuration.qmd
         - outputs.qmd
         - submodule.qmd
+        - project-samples.qmd
         - reproducibility.qmd
         - developing.qmd
 

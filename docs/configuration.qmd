@@ -97,10 +97,8 @@ Both use https URLs and fill in md5 sums and sizes. To start from sample
 names or accessions, see below.
 
 The table is read when the workflow is defined, to know which targets to
-make. In a parent project, a target of a module listed earlier can make it.
-Until it exists, the analysis has no targets, and a warning says so: run
-`gwf run` once to make the table and again to run the analysis. The same goes
-for a table that is made anew: new samples get their targets the next time.
+make. A parent project can make it in a step of its own, from its own record
+of samples: see [Samples from your project](project-samples.qmd).
 
 ### Samples from SRA or ENA
 

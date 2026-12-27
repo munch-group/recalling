@@ -6,7 +6,7 @@ tasks: [read mapping, variant calling, genotyping, joint genotyping, GATK, Haplo
 status: new
 inputs:
   - reference FASTA (path or URL, with checksums)
-  - sample table (sample, sex, r1, r2, checksums; local FASTQs or URLs); scripts/samples.py from-accessions makes it from SRA/ENA accessions or sample names
+  - sample table (sample, sex, r1, r2, checksums; local FASTQs or URLs); scripts/samples.py from-accessions makes it from SRA/ENA accessions or sample names; a parent project can make it in a step of its own (docs/project-samples.qmd)
   - regions table, committed after the sex check
 outputs:
   - per-sample BAMs and gVCFs; sex/samples.tsv (sex check)

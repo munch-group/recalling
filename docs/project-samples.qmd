@@ -1,0 +1,150 @@
+---
+title: Samples from your project
+---
+
+A project usually has its own record of its samples: a spreadsheet or table
+with IDs, sexes and accessions. The project can make recalling's [sample
+table](configuration.qmd#the-sample-table) from it as a step of the workflow,
+so that the record stays the only source and the table is never edited or
+committed. This needs recalling v0.3.0 or later.
+
+If the samples hardly ever change, there is a simpler way: make the table
+once, commit it, and give its path as `samples`.
+
+## How it works
+
+1. The project has a workflow file of its own, with a target that writes the
+   sample table to `steps/`.
+2. `analyses.yml` lists the project **before** recalling, and `samples` is the
+   path of the table.
+3. gwf is run twice. recalling reads the table when the workflow is
+   *defined*, to know which targets to make, so the samples get their targets
+   the first time gwf starts after the table is there.
+
+While the table is missing, recalling gives the analysis no targets and says
+which target makes the table. It does so only when a target listed earlier
+has the table among its `outputs`; otherwise a missing table is an error.
+
+## Example
+
+The project's record is `data/samples.tsv`, tab-separated, with the columns
+`id`, `sex` (F, M or empty) and `accession`. It is committed.
+
+### 1. A script that reads the record
+
+It prints the lines that [`from-accessions`](configuration.qmd#samples-from-sra-or-ena)
+takes: accession, name and sex, separated by tabs.
+
+```{.python filename="scripts/sample_list.py"}
+import csv
+import sys
+
+with open(sys.argv[1], newline="") as f:
+    for row in csv.DictReader(f, delimiter="\t"):
+        if row["accession"]:
+            print(row["accession"], row["id"], row["sex"], sep="\t")
+```
+
+To read an Excel file instead, use `openpyxl` here, and add it to the `tool`
+environment below.
+
+### 2. A target that makes the table
+
+The project's own steps go in one file at its root. The name must end in
+`_workflow.py`, and there can be only one.
+
+```{.python filename="project_workflow.py"}
+import importlib.util
+from pathlib import Path
+
+from gwf import AnonymousTarget
+
+HERE = Path(__file__).parent.resolve()
+_spec = importlib.util.spec_from_file_location("_project_gwfmodule", HERE / "_gwfmodule.py")
+gm = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gm)
+
+SCHEMA = {"type": "object", "properties": {}, "additionalProperties": False}
+
+
+def build(gwf, config, *, prefix="project", output_dir="steps/project", run_prefix=None):
+    m = gm.Module(HERE, gwf, config, SCHEMA, prefix=prefix,
+                  output_dir=output_dir, run_prefix=run_prefix)
+    record = "data/samples.tsv"
+    table = m.path("samples.tsv")
+    script = m.script("sample_list.py")
+    lookup = "modules/recalling/scripts/samples.py"
+    spec = f"""
+{m.stamp(script, lookup)}
+set -euo pipefail
+{m.run} python {script} {record} > {table}.ids
+{m.run} python {lookup} from-accessions {table}.ids > {table}.tmp
+mv {table}.tmp {table}
+"""
+    target = AnonymousTarget(
+        inputs={"record": record}, outputs={"samples": table},
+        options={"cores": 1, "memory": "2g", "walltime": "01:00:00"},
+        spec=spec, working_dir=m.workdir)
+    return {"samples": [gwf.target_from_template(m.target_name("samples"), target)]}
+```
+
+The table must be in `outputs`, which is how recalling knows that it will be
+made. The record is in `inputs` and the scripts are in `m.stamp()`, so the
+target reruns when any of them changes.
+
+### 3. The environment the target runs in
+
+`m.run` uses the project's `tool` environment. Add it to the project's
+`pixi.toml`, then run `pixi install --all` and commit `pixi.lock`:
+
+```{.toml filename="pixi.toml"}
+[feature.tool.dependencies]
+python = "3.13.*"
+
+[environments]
+tool = { features = ["tool"], no-default-feature = true }
+```
+
+### 4. The configuration
+
+```{.yaml filename="analyses.yml"}
+modules:
+  project:
+    path: .
+  recalling:
+    path: modules/recalling
+    references:
+      papAnu4: {fasta: data/papAnu4.fa.gz}
+    analyses:
+      - name: baboons
+        reference: papAnu4
+        samples: steps/project/samples.tsv
+```
+
+`samples` must be the path itself. A reference such as
+`@project:samples:samples` gives a list, which is not accepted here.
+
+## Running it
+
+The first time, and whenever the record has changed:
+
+```{.bash filename="Terminal"}
+git commit -am "Update the samples"     # gwf refuses uncommitted changes
+pixi run gwf run project_samples        # makes the table
+pixi run gwf run                        # when that is done: everything else
+```
+
+- **Do not leave out the middle step when the record has changed.** The old
+  table is still there, so a plain `gwf run` makes the new table but also
+  starts targets that follow the old one.
+- **The target needs the network**, to look the samples up at
+  `www.ebi.ac.uk`. If the cluster's nodes have none, run the commands of the
+  target on the front-end.
+
+## Making the table in another way
+
+Any target will do, as long as it writes the columns of the [sample
+table](configuration.qmd#the-sample-table). For FASTQs that are already on
+the cluster, no lookup is needed: write their paths in `r1` and `r2`. Use
+absolute paths, since relative ones are relative to the folder of the table,
+here `steps/project/`.

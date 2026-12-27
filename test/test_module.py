@@ -10,6 +10,8 @@ import contextlib
 import hashlib
 import http.server
 import importlib.util
+import re
+import subprocess
 import sys
 import threading
 import time
@@ -199,6 +201,36 @@ def test_a_sample_table_made_by_another_target_is_waited_for(tmp_path):
         targets = define("steps/tables/s.tsv")
     assert len(targets["bam"]) == 5
     assert "steps/tables/s.tsv" in map(str, targets["sex"][1].inputs.values())
+
+
+def test_the_documented_project_step_works(tmp_path):
+    """The files in docs/project-samples.qmd, in a project of their own."""
+    page = (ROOT / "docs/project-samples.qmd").read_text()
+    files = dict(re.findall(r"^```\{\.\w+ filename=\"([^\"]+\.\w+)\"\}\n(.*?)^```$",
+                            page, re.M | re.S))
+    for name in ("scripts/sample_list.py", "project_workflow.py", "analyses.yml"):
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(files[name])
+    (tmp_path / "_gwfmodule.py").write_text((ROOT / "_gwfmodule.py").read_text())
+    (tmp_path / "modules").mkdir()
+    (tmp_path / "modules/recalling").symlink_to(ROOT)
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data/samples.tsv").write_text(
+        "id\tsex\taccession\nA\tF\tSAMEA1\nB\t\t\nC\t\tSAMEA3\n")
+    listed = subprocess.run([sys.executable, "scripts/sample_list.py", "data/samples.tsv"],
+                            cwd=tmp_path, capture_output=True, text=True, check=True).stdout
+    assert listed == "SAMEA1\tA\tF\nSAMEA3\tC\t\n"
+
+    with pytest.warns(UserWarning, match="steps/project/samples.tsv.*project_samples makes"):
+        _, targets = gm.workflow_from_yaml(tmp_path / "analyses.yml")
+    assert "bam" not in targets["recalling"]
+    url = "https://example.org/{}.fastq.gz"
+    write_table(tmp_path / "steps/project/samples.tsv",
+                [["A", "F", url.format(1), url.format(2), "", "", "10", "10"]],
+                SAMPLES.COLUMNS)
+    with _nowarn():
+        _, targets = gm.workflow_from_yaml(tmp_path / "analyses.yml")
+    assert len(targets["recalling"]["bam"]) == 1
 
 
 def test_urls_are_downloaded_and_need_sizes(tmp_path):

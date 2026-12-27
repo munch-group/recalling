@@ -56,6 +56,9 @@ pixi run python _gwfmodule.py install-envs   # every module's tool environment
 pixi run gwf run
 ```
 
+The project can also make recalling's sample table itself, in a step of its
+own: see [Samples from your project](project-samples.qmd).
+
 ## References to other modules' outputs
 
 A string value starting with `@` refers to outputs of a module listed

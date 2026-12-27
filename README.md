@@ -53,6 +53,9 @@ modules:
         regions: config/papAnu4.regions.tsv   # once checked
 ```
 
+A project can make the sample table in a step of its own, from its own
+spreadsheet or table: see [docs/project-samples.qmd](docs/project-samples.qmd).
+
 See [docs/submodule.qmd](docs/submodule.qmd) for the parent project's files
 and for references between modules.
 
