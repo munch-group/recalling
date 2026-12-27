@@ -19,7 +19,7 @@ modules:
     # or sha256 when given), e.g.
     #   papAnu4:
     #     fasta: https://ftp.ncbi.nlm.nih.gov/genomes/all/GCF/008/728/515/GCF_008728515.1_Panubis1.0/GCF_008728515.1_Panubis1.0_genomic.fna.gz
-    #     special_contigs: {NC_044997.1: chrX}
+    #     special_contigs: {NC_044996.1: chrX, NC_044997.1: chrY}
     references:
       sim:
         fasta: data/example/reference.fa.gz
