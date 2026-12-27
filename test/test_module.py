@@ -175,6 +175,32 @@ def test_without_sexes_the_analysis_stops_after_the_sex_check(tmp_path):
     assert "call" not in targets and len(targets["bam"]) == 4
 
 
+def test_a_sample_table_made_by_another_target_is_waited_for(tmp_path):
+    section = example_section()
+    section["analyses"].append(dict(section["analyses"][0], name="later",
+                                    samples="steps/tables/s.tsv"))
+
+    def define(output):
+        gwf = Workflow(working_dir=str(tmp_path))
+        gwf.target("tables", inputs=[], outputs=[output])
+        return ENTRY.build(gwf, section, prefix="mod", output_dir="steps/mod")
+
+    with pytest.raises(gm.ConfigError, match="s.tsv"):  # nothing makes it
+        define("steps/tables/other.tsv")
+    with pytest.warns(UserWarning, match="later has no targets yet.*tables makes"):
+        targets = define("steps/tables/s.tsv")
+    assert len(targets["bam"]) == 4  # those of the other analysis
+    (tmp_path / "steps/tables").mkdir(parents=True)
+    url = "https://example.org/{}.fastq.gz"
+    write_table(tmp_path / "steps/tables/s.tsv",
+                [["A", "F", url.format(1), url.format(2), "", "", "10", "10"]],
+                SAMPLES.COLUMNS)
+    with _nowarn():
+        targets = define("steps/tables/s.tsv")
+    assert len(targets["bam"]) == 5
+    assert "steps/tables/s.tsv" in map(str, targets["sex"][1].inputs.values())
+
+
 def test_urls_are_downloaded_and_need_sizes(tmp_path):
     url = "https://ftp.sra.ebi.ac.uk/vol1/fastq/ERR109/031/ERR10941631/ERR10941631_{}.fastq.gz"
     md5 = "b095ebf1af89b33eda147cecd7d7486e"
