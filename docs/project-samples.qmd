@@ -6,7 +6,8 @@ A project usually has its own record of its samples: a spreadsheet or table
 with IDs, sexes and accessions. The project can make recalling's [sample
 table](configuration.qmd#the-sample-table) from it as a step of the workflow,
 so that the record stays the only source and the table is never edited or
-committed. This needs recalling v0.3.0 or later.
+committed. This needs recalling v0.4.0 or later. A [regions
+table](configuration.qmd#the-regions-table) can be made in the same way.
 
 If the samples hardly ever change, there is a simpler way: make the table
 once, commit it, and give its path as `samples`.
@@ -21,9 +22,10 @@ once, commit it, and give its path as `samples`.
    *defined*, to know which targets to make, so the samples get their targets
    the first time gwf starts after the table is there.
 
-While the table is missing, recalling gives the analysis no targets and says
-which target makes the table. It does so only when a target listed earlier
-has the table among its `outputs`; otherwise a missing table is an error.
+While the table is missing, or older than the record it is made from, the
+analysis has no targets, and a warning says which target it waits for. This
+works only when a target listed earlier has the table among its `outputs`;
+otherwise a missing table is an error.
 
 ## Example
 
@@ -130,13 +132,16 @@ The first time, and whenever the record has changed:
 
 ```{.bash filename="Terminal"}
 git commit -am "Update the samples"     # gwf refuses uncommitted changes
-pixi run gwf run project_samples        # makes the table
+pixi run gwf run                        # makes the table
 pixi run gwf run                        # when that is done: everything else
 ```
 
-- **Do not leave out the middle step when the record has changed.** The old
-  table is still there, so a plain `gwf run` makes the new table but also
-  starts targets that follow the old one.
+- **Nothing is started from an old table.** After a change to the record, the
+  first `gwf run` starts only the target that makes the table and those that
+  do not depend on it. Jobs that are already running go on.
+- **When only a script has changed**, the table does not count as old, since
+  this goes by the times of the record and the table. Then run
+  `pixi run gwf run project_samples` first.
 - **The target needs the network**, to look the samples up at
   `www.ebi.ac.uk`. If the cluster's nodes have none, run the commands of the
   target on the front-end.

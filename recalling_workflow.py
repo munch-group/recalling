@@ -700,15 +700,6 @@ def _root_path(m, path, base=None):
         return p.as_posix()
 
 
-def _maker(gwf, path):
-    """The name of the target defined so far that makes the file, or None."""
-    path = os.path.abspath(os.path.join(gwf.working_dir, path))
-    for target in gwf.targets.values():
-        if path in map(os.path.abspath, target.flattened_outputs()):
-            return target.name
-    return None
-
-
 def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
           run_prefix=None):
     """
@@ -771,19 +762,16 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
     for analysis in m.config["analyses"]:
         name = analysis["name"]
         samples_path = _root_path(m, analysis["samples"])
-        if not (m.root / samples_path).exists():
-            maker = _maker(gwf, samples_path)
-            if maker:
-                warnings.warn(f"{prefix}: analysis {name} has no targets yet: they "
-                              f"depend on its sample table, {samples_path}, which "
-                              f"{maker} makes. Once it has run, run gwf again.",
-                              stacklevel=2)
-                continue
+        regions = _root_path(m, analysis["regions"]) if analysis["regions"] else None
         try:
-            samples = sample_table.read(str(m.root / samples_path))
-        except (sample_table.SamplesError, OSError) as e:
+            samples = m.table(samples_path, read=sample_table.read, analysis=name)
+            rows = (m.table(regions, read=regions_table.read, analysis=name)
+                    if regions else None)
+        except (sample_table.SamplesError, regions_table.RegionsError, OSError) as e:
             raise gm.ConfigError(f"{prefix}: analysis {name}: {e}") from None
-        cohorts[name] = samples_path, samples
+        if samples is None or (regions and rows is None):
+            continue  # a table that the workflow has yet to make
+        cohorts[name] = samples_path, samples, regions, rows
         for sname, sample in samples.items():
             try:  # sample_table.read gives local files as absolute paths
                 sample["bytes"] = sample_table.total_bytes(sample)
@@ -802,20 +790,14 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
     for analysis in m.config["analyses"]:
         name = analysis["name"]
         if name not in cohorts:
-            continue  # its sample table is not made yet
-        samples_path, samples = cohorts[name]
+            continue
+        samples_path, samples, regions, rows = cohorts[name]
         settings = {k: analysis.get(k, module_settings[k]) for k in _SETTINGS}
         if analysis["reference"] not in references:
             raise gm.ConfigError(f"{prefix}: analysis {name}: no reference "
                                  f"{analysis['reference']!r} in references")
         ref, draft = references[analysis["reference"]]
-        regions = _root_path(m, analysis["regions"]) if analysis["regions"] else None
-        rows = None
-        if regions:
-            try:
-                rows = regions_table.read(str(m.root / regions))
-            except (regions_table.RegionsError, OSError) as e:
-                raise gm.ConfigError(f"{prefix}: analysis {name}: {e}") from None
+        if rows is not None:
             bad = [b for b in regions_table.batches(rows) if not re.match(_NAME, b)]
             if bad:
                 raise gm.ConfigError(f"{prefix}: analysis {name}: batch names must "

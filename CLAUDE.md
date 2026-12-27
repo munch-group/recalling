@@ -68,6 +68,10 @@ Kasper does that. Give the commands instead.
   file and `mv` it into place last.
 - No absolute paths in specs (gwf hashes spec text; moving the project must
   not rerun anything). Use `m.script()`, `m.file()`, `m.path()`.
+- `build()` reads no input files, except those that decide which targets
+  there are (the sample and regions tables): these with `m.table(path,
+  read=..., analysis=name)`, and skip the analysis when it returns None (the
+  workflow has yet to make the file).
 - Every configuration key is in `SCHEMA` with a description.
 - External data: https, a versioned source, a sha256 check in the target.
 - After changing pixi.toml: `pixi install --all`, commit pixi.lock.

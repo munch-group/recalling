@@ -98,7 +98,8 @@ names or accessions, see below.
 
 The table is read when the workflow is defined, to know which targets to
 make. A parent project can make it in a step of its own, from its own record
-of samples: see [Samples from your project](project-samples.qmd).
+of samples: see [Samples from your project](project-samples.qmd). The regions
+table is read at the same time, and can be made in the same way.
 
 ### Samples from SRA or ENA
 

@@ -10,6 +10,7 @@ import contextlib
 import hashlib
 import http.server
 import importlib.util
+import os
 import re
 import subprocess
 import sys
@@ -189,7 +190,7 @@ def test_a_sample_table_made_by_another_target_is_waited_for(tmp_path):
 
     with pytest.raises(gm.ConfigError, match="s.tsv"):  # nothing makes it
         define("steps/tables/other.tsv")
-    with pytest.warns(UserWarning, match="later has no targets yet.*tables makes"):
+    with pytest.warns(UserWarning, match="later waits.*tables makes"):
         targets = define("steps/tables/s.tsv")
     assert len(targets["bam"]) == 4  # those of the other analysis
     (tmp_path / "steps/tables").mkdir(parents=True)
@@ -201,6 +202,16 @@ def test_a_sample_table_made_by_another_target_is_waited_for(tmp_path):
         targets = define("steps/tables/s.tsv")
     assert len(targets["bam"]) == 5
     assert "steps/tables/s.tsv" in map(str, targets["sex"][1].inputs.values())
+
+
+def test_a_regions_table_made_by_another_target_is_waited_for(tmp_path):
+    section = example_section()
+    section["analyses"][0]["regions"] = "steps/tables/regions.tsv"
+    gwf = Workflow(working_dir=str(tmp_path))
+    gwf.target("tables", inputs=[], outputs=["steps/tables/regions.tsv"])
+    with pytest.warns(UserWarning, match="example waits.*regions.tsv does not exist yet"):
+        targets = ENTRY.build(gwf, section, prefix="mod", output_dir="steps/mod")
+    assert set(targets) == {"reference", "regions"}
 
 
 def test_the_documented_project_step_works(tmp_path):
@@ -659,3 +670,135 @@ def test_workflow_from_yaml_with_root(tmp_path):
                                              root=tmp_path)
     assert gwf.working_dir == str(tmp_path)
     assert (tmp_path / "steps/m/provenance.json").exists()
+
+
+# A module whose targets follow from a table, and a project step that makes
+# the table: what Module.table is for.
+TABLE_MODULE = """
+import importlib.util
+from pathlib import Path
+
+from gwf import AnonymousTarget
+
+HERE = Path(__file__).parent.resolve()
+spec = importlib.util.spec_from_file_location("_gm_of_" + HERE.name, {helpers!r})
+gm = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gm)
+
+
+def build(gwf, config, *, prefix, output_dir, run_prefix=None):
+    m = gm.Module(HERE, gwf, config, {{"type": "object"}}, prefix=prefix,
+                  output_dir=output_dir, run_prefix="")
+
+    def target(step, name, inputs, output):
+        return gwf.target_from_template(m.target_name(step, name), AnonymousTarget(
+            inputs=inputs, outputs={{"out": m.path(output)}}, options={{}}, spec="",
+            working_dir=m.workdir))
+
+    if "record" in m.config:
+        return {{"table": [target("table", "all", [m.config["record"]], "table.txt")]}}
+    targets = {{}}
+    for a in m.config["analyses"]:
+        rows = m.table(a["table"], read=lambda p: Path(p).read_text().split(),
+                       analysis=a["name"])
+        for row in rows or []:
+            targets.setdefault("row", []).append(
+                target("row", f"{{a['name']}}_{{row}}", [a["table"]], f"{{a['name']}}/{{row}}"))
+    return targets
+"""
+
+
+@pytest.fixture
+def tables(tmp_path):
+    """Defines a workflow of such modules; returns ({module: targets}, warnings)."""
+    for name in ("maker", "user"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / f"{name}_workflow.py").write_text(
+            TABLE_MODULE.format(helpers=str(ROOT / "_gwfmodule.py")))
+    (tmp_path / "record.txt").write_text("")
+
+    def define(**modules):
+        config = {"modules": {"maker": {"path": "maker", "record": "record.txt"}, **modules}}
+        (tmp_path / "analyses.yml").write_text(yaml.safe_dump(config, sort_keys=False))
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            _, targets = gm.workflow_from_yaml(tmp_path / "analyses.yml")
+        return targets, [str(w.message) for w in caught if "waits" in str(w.message)]
+
+    return define
+
+
+def _write(path, text, mtime):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    os.utime(path, (mtime, mtime))
+
+
+MADE = "steps/maker/table.txt"
+USER = {"path": "user", "analyses": [{"name": "a", "table": MADE}]}
+
+
+def test_table_is_waited_for_until_it_is_made(tables, tmp_path):
+    targets, waits = tables(user=USER)
+    assert targets["user"] == {} and "table" in targets["maker"]
+    assert len(waits) == 1
+    assert "user: analysis a waits" in waits[0]
+    assert f"{MADE} does not exist yet: maker_table_all makes it" in waits[0]
+
+    _write(tmp_path / "record.txt", "", 1000)
+    _write(tmp_path / MADE, "x y", 1000)
+    targets, waits = tables(user=USER)
+    assert [t.name for t in targets["user"]["row"]] == ["user_row_a_x", "user_row_a_y"]
+    assert not waits
+
+
+def test_outdated_table_is_waited_for(tables, tmp_path):
+    _write(tmp_path / MADE, "x", 1000)
+    _write(tmp_path / "record.txt", "", 1001)
+    targets, waits = tables(user=USER)
+    assert targets["user"] == {} and "out of date" in waits[0]
+
+
+def test_table_made_from_an_outdated_table_is_waited_for(tables, tmp_path):
+    second = {"path": "maker", "record": MADE}
+    user = {"path": "user", "analyses": [{"name": "a", "table": "steps/second/table.txt"}]}
+    _write(tmp_path / MADE, "x", 1000)
+    _write(tmp_path / "steps/second/table.txt", "x", 1002)
+    _write(tmp_path / "record.txt", "", 1001)
+    assert tables(second=second, user=user)[0]["user"] == {}
+    _write(tmp_path / "record.txt", "", 999)
+    assert "row" in tables(second=second, user=user)[0]["user"]
+
+
+def test_table_that_nothing_makes_is_read_or_an_error(tables, tmp_path):
+    user = {"path": "user", "analyses": [{"name": "a", "table": "mine.txt"}]}
+    # a ValueError: the module raises the ConfigError of its own copy
+    with pytest.raises(ValueError, match="user: analysis a: mine.txt does not exist"):
+        tables(user=user)
+    _write(tmp_path / "mine.txt", "x", 1000)
+    targets, waits = tables(user=user)
+    assert len(targets["user"]["row"]) == 1 and not waits
+
+
+def test_references_to_waiting_targets_wait(tables, tmp_path):
+    _write(tmp_path / "mine.txt", "x", 1000)
+    user = {"path": "user", "analyses": [{"name": "a", "table": MADE},
+                                         {"name": "b", "table": "mine.txt"}]}
+    _write(tmp_path / "steps/user/b/x", "z", 1000)
+    later = {"path": "user", "analyses": [
+        {"name": "of_a", "table": "@user:row/a_x:out"},
+        {"name": "of_b", "table": "@user:row/b_x:out"}]}
+    every = {"path": "maker", "record": "@user:row:out"}  # of a and b: incomplete
+    last = {"path": "user", "analyses": [{"name": "c", "table": "@later:row/of_a_z:out"}]}
+    targets, waits = tables(user=user, later=later, every=every, last=last)
+    assert [t.name for t in targets["later"]["row"]] == ["later_row_of_b_z"]
+    assert targets["every"] == {} and targets["last"] == {}
+    assert len(waits) == 4 and all("maker_table_all makes it" in w for w in waits)
+
+
+def test_wrong_reference_is_an_error_when_nothing_waits(tables, tmp_path):
+    _write(tmp_path / "mine.txt", "x", 1000)
+    user = {"path": "user", "analyses": [{"name": "b", "table": "mine.txt"}]}
+    later = {"path": "user", "analyses": [{"name": "c", "table": "@user:row/nope:out"}]}
+    with pytest.raises(gm.ConfigError, match="no target user_row_nope"):
+        tables(user=user, later=later)

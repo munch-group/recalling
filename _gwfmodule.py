@@ -16,7 +16,8 @@ Contents:
   modules (the standalone workflow.py and parent projects both use it);
 - `Module`: what a module's `build()` uses to validate its configuration,
   name targets and outputs, run commands in its pixi environment, stamp
-  specs and record provenance;
+  specs, read tables that decide which targets there are (`Module.table`)
+  and record provenance;
 - `validate`: a small JSON Schema subset validator that fills in defaults.
 """
 
@@ -34,7 +35,7 @@ from pathlib import Path
 
 import yaml
 
-HELPER_VERSION = "1.1"
+HELPER_VERSION = "1.2"
 
 #: Set to 1 to define the workflow although the module or project repository
 #: has uncommitted changes. Provenance then records the run as dirty.
@@ -47,6 +48,10 @@ class ConfigError(ValueError):
 
 class DirtyRepositoryError(RuntimeError):
     """The module or project has uncommitted changes."""
+
+
+class Waiting(Exception):
+    """A reference to targets that cannot be defined yet (see Module.table)."""
 
 
 # ---------------------------------------------------------------------------
@@ -279,6 +284,7 @@ class Module:
         m.run               # runs a command line in the module's tool env
         m.stamp(*files)     # spec comment that reruns targets on changes
         m.resources(...)    # merged gwf options for a step
+        m.table(path, ...)  # a file that decides which targets there are
 
     On creation it checks that the module and the project have no
     uncommitted changes, and writes `config.yml` and `provenance.json` to
@@ -392,6 +398,41 @@ class Module:
             merged.update((analysis.get("resources") or {}).get(step) or {})
         return merged
 
+    # -- tables that decide which targets there are -------------------------
+
+    def table(self, path, read=None, analysis=None):
+        """
+        Read a file that `build()` needs to know which targets to define (a
+        sample table, a list of regions), when a target may make that file.
+        Returns `read(path)`, with the absolute path (without `read`, the
+        path itself), or None when the file is not ready:
+
+        - it does not exist, but a target defined earlier makes it;
+        - it exists, but the target that makes it has to run again, because
+          its inputs are newer (gwf's own rule).
+
+        On None, define no targets that depend on the file, normally by
+        skipping `analysis`, whose name the warning mentions. They appear the
+        next time gwf is run after the file is made. A missing file that no
+        target makes is a ConfigError.
+
+        Only for files that decide which targets there are: any other file
+        belongs in a target's inputs, and gwf then handles the order.
+        """
+        path = _absolute(self.root, path)
+        what = f"{self.prefix}: analysis {analysis}" if analysis else self.prefix
+        maker = _maker(self.gwf, path)
+        if maker is None:
+            if not path.exists():
+                raise ConfigError(f"{what}: {self._rel(path)} does not exist, and "
+                                  f"no target defined earlier makes it")
+        elif not path.exists() or _outdated(self.gwf, maker):
+            state = "is out of date" if path.exists() else "does not exist yet"
+            _wait(self.gwf, self.prefix, analysis,
+                  f"{self._rel(path)} {state}: {maker.name} makes it", stacklevel=3)
+            return None
+        return read(str(path)) if read else str(path)
+
     # -- records -----------------------------------------------------------
 
     def _write_records(self):
@@ -423,6 +464,56 @@ class Module:
         except OSError as e:
             warnings.warn(f"could not write provenance records to {out}: {e}",
                           stacklevel=3)
+
+
+# ---------------------------------------------------------------------------
+# Targets that wait for a table
+# ---------------------------------------------------------------------------
+
+def _absolute(root, path):
+    return Path(os.path.abspath(Path(root) / path))
+
+
+def _maker(gwf, path):
+    """The target defined so far that has the file among its outputs, or None."""
+    for target in gwf.targets.values():
+        if str(path) in map(os.path.abspath, target.flattened_outputs()):
+            return target
+    return None
+
+
+def _outdated(gwf, target, seen=()):
+    """
+    Whether the target has to run (again) going by its files, as gwf decides
+    it: an output is missing, or an input is newer than an output, or this
+    holds for a target that makes an input. A changed spec does not count.
+    """
+    if target.name in seen:
+        return False  # a cycle, which gwf reports
+    try:
+        made = min(os.stat(p).st_mtime for p in target.flattened_outputs())
+        for p in target.flattened_inputs():
+            maker = _maker(gwf, os.path.abspath(p))
+            if maker and _outdated(gwf, maker, (*seen, target.name)):
+                return True
+            if os.stat(p).st_mtime > made:
+                return True
+    except FileNotFoundError:
+        return True
+    return False
+
+
+def _wait(gwf, prefix, analysis, reason, stacklevel=2):
+    """
+    Warn that an analysis (None: the whole module) has no targets yet, and
+    note it on the workflow, so that references to it wait too.
+    """
+    waiting = getattr(gwf, "waiting", None)  # only on workflow_from_yaml's own
+    if waiting is not None:
+        waiting.setdefault(prefix, {})[analysis] = reason
+    what = f"{prefix}: analysis {analysis}" if analysis else prefix
+    warnings.warn(f"{what} waits, so it has no targets yet: {reason}. When that "
+                  f"is done, run gwf again.", stacklevel=stacklevel + 1)
 
 
 # ---------------------------------------------------------------------------
@@ -504,7 +595,7 @@ _REF = re.compile(r"^@(?P<module>[^:/@]+):(?P<step>[^:/]+)"
                   r"(?:/(?P<analysis>[^:]+))?(?::(?P<output>.+))?$")
 
 
-def resolve_refs(value, built):
+def resolve_refs(value, built, waiting=None):
     """
     Replace references to other modules' outputs in a configuration value:
 
@@ -513,14 +604,16 @@ def resolve_refs(value, built):
         @module:step/analysis:output  one analysis's named output (string)
 
     `built` maps module keys to (Module prefix, targets dict). Strings that
-    start with @@ stand for a literal string starting with @.
+    start with @@ stand for a literal string starting with @. `waiting` maps
+    prefixes to analyses without targets yet ({name: reason}): a reference
+    to a target missing there, or to all of a step's, raises Waiting.
     """
     if isinstance(value, dict):
-        return {k: resolve_refs(v, built) for k, v in value.items()}
+        return {k: resolve_refs(v, built, waiting) for k, v in value.items()}
     if isinstance(value, list):
         out = []
         for v in value:
-            r = resolve_refs(v, built)
+            r = resolve_refs(v, built, waiting)
             out.extend(r if isinstance(v, str) and isinstance(r, list) else [r])
         return out
     if not isinstance(value, str) or not value.startswith("@"):
@@ -534,6 +627,11 @@ def resolve_refs(value, built):
         raise ConfigError(f"{value!r}: no module {m['module']!r} defined before "
                           f"this one (modules are built in file order)")
     prefix, targets = built[m["module"]]
+    held = (waiting or {}).get(prefix)
+    if held and (m["analysis"] is None or
+                 target_name(prefix, m["step"], m["analysis"])
+                 not in [t.name for t in targets.get(m["step"], [])]):
+        raise Waiting(f"{value} waits: {'; '.join(dict.fromkeys(held.values()))}")
     if m["step"] not in targets:
         raise ConfigError(f"{value!r}: module {m['module']!r} has no step "
                           f"{m['step']!r} (has {', '.join(targets)})")
@@ -547,6 +645,35 @@ def resolve_refs(value, built):
     if m["analysis"] is not None and m["output"] is not None and len(paths) == 1:
         return paths[0]
     return paths
+
+
+def _resolve_section(gwf, prefix, section, built):
+    """
+    The module's section with its references resolved, without the analyses
+    that refer to targets that wait; None when nothing is left to build.
+    """
+    waiting = getattr(gwf, "waiting", None)
+    analyses = section.get("analyses")
+    split = (isinstance(analyses, list) and bool(analyses)
+             and all(isinstance(a, dict) for a in analyses))
+    rest = {k: v for k, v in section.items() if not (split and k == "analyses")}
+    try:
+        resolved = resolve_refs(rest, built, waiting)
+    except Waiting as e:
+        _wait(gwf, prefix, None, str(e))
+        return None
+    if split:
+        kept = []
+        for analysis in analyses:
+            try:
+                kept.append(resolve_refs(analysis, built, waiting))
+            except Waiting as e:
+                _wait(gwf, prefix, analysis.get("name"), str(e))
+        if not kept:
+            return None
+        # in the section's own order, which config.yml records
+        resolved = {k: kept if k == "analyses" else resolved[k] for k in section}
+    return resolved
 
 
 def workflow_from_yaml(config_path, gwf=None, root=None):
@@ -571,6 +698,9 @@ def workflow_from_yaml(config_path, gwf=None, root=None):
     """
     from gwf import Workflow
 
+    class ModulesWorkflow(Workflow):
+        """A Workflow that can carry `waiting`: {prefix: {analysis: reason}}."""
+
     config_path = Path(config_path).resolve()
     root = Path(root).resolve() if root is not None else config_path.parent
     config = validate(load_yaml(config_path), PROJECT_SCHEMA, path=config_path.name)
@@ -578,11 +708,16 @@ def workflow_from_yaml(config_path, gwf=None, root=None):
     if config.get("account"):
         defaults["account"] = config["account"]
     if gwf is None:
-        gwf = Workflow(working_dir=str(root), defaults=defaults)
+        gwf = ModulesWorkflow(working_dir=str(root), defaults=defaults)
+        gwf.waiting = {}
 
     built, results = {}, {}
     for key, section in config["modules"].items():
-        section = resolve_refs(dict(section), built)
+        section = _resolve_section(gwf, target_name(key), section, built)
+        if section is None:  # all of it waits for a table
+            built[key] = (target_name(key), {})
+            results[key] = {}
+            continue
         module = load_module(root / section.pop("path"))
         output_dir = section.pop("output_dir", f"steps/{key}")
         run_prefix = section.pop("run_prefix", None)
