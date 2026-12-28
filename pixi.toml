@@ -16,7 +16,7 @@ description = "Read mapping, sex-aware variant calling and joint genotyping with
 authors = ["Kasper Munch <kaspermunch@birc.au.dk>"]
 channels = ["conda-forge", "bioconda", "gwforg", "munch-group"]
 platforms = ["linux-64"]  # the paper's versions of bwa and gatk4 are built for linux-64 only
-version = "0.4.0"  # the released version: set by `pixi run release`, do not edit
+version = "0.5.0"  # the released version: set by `pixi run release`, do not edit
 
 [dependencies]
 python = "3.13.*"
