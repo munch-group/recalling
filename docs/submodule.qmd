@@ -131,6 +131,33 @@ notebooks:
 This needs `HELPER_VERSION` 1.3 or later in `_gwfmodule.py`, in the project and all its
 modules: older ones refuse to run while notebooks have uncommitted outputs.
 
+### A shared sample table
+
+A project can give all notebooks, the modules' and its own, one table of its
+samples:
+
+```yaml
+sample_table: data/samples.tsv
+```
+
+It is tab-separated with a header line and one row per sample. The columns
+`sample`, `population` and `sex` are known by those names, and any others
+(species, origin, ...) come along. When the file calls them something else, say so:
+
+```yaml
+sample_table:
+  path: data/samples.tsv
+  columns: {sample: ID, population: species}
+```
+
+`nb01_summary` adds the table's columns to `samples` by sample name, says which
+samples are not in it, and has the whole table as `sample_table`. What the
+module itself is given goes first, and the table fills the gaps; only the `sex`
+column of a poplabels file, which may be ploidy, gives way to the table's (and
+is kept as `poplabels_sex`). Other notebooks find the path in
+`inputs["sample_table"]`. A target may make the file. When it changes, the
+notebooks run again, but not the analyses.
+
 ## Tables made by the workflow
 
 Some modules read a table to know which targets to make, for example one per

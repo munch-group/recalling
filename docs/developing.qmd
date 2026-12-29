@@ -96,7 +96,8 @@ targets["notebooks"] += m.notebooks(analysis, {
   `analysis`, `samples`, `populations`, `sexes`, `chromosomes`, `regions` and
   `parameters` (`None` for what the module is not given). Fill in the
   `metadata` cell for your module, and give the tables it reads, such as a
-  sample table, as inputs in `build()`. Copy the cells to other notebooks
+  sample table, as inputs in `build()`. The next cell adds the project's own
+  [sample table](submodule.qmd#a-shared-sample-table); keep it as it is. Copy the cells to other notebooks
   that need them.
 - Notebooks named otherwise are not run: use them for trying things out.
 - Leave heavy computations to `scripts/`, and let the notebooks read tables

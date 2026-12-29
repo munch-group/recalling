@@ -1039,6 +1039,32 @@ def test_project_notebooks_run_in_place_in_order(project, tmp_path):
     assert project(entries, names=())["notebooks_nb01_a"].spec != first.spec
 
 
+def test_a_shared_sample_table_goes_to_all_notebooks(tmp_path):
+    def define(**config):
+        (tmp_path / "analyses.yml").write_text(yaml.safe_dump(
+            {"modules": {"mod": {"path": str(ROOT), **example_section()}}, **config}))
+        with _nowarn():
+            return gm.workflow_from_yaml(tmp_path / "analyses.yml")[0].targets
+
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools/run_notebook.py").write_text("")
+    _notebook(tmp_path / "notebooks/nb01_a.ipynb", "1")
+    entries = {"notebooks": {"nb01_a.ipynb": {}}}
+    without = define(**entries)
+    targets = define(**entries, sample_table={"path": "samples.tsv", "columns": {"sample": "ID"}})
+    changed = {n for n in targets if targets[n].spec != without[n].spec}
+    assert changed == {n for n in targets if "notebooks_" in n}  # the analyses do not rerun
+    assert all("samples.tsv" in targets[n].inputs["files"] for n in changed)
+    params = json.loads((tmp_path / "steps/notebooks/nb01_a.json").read_text())
+    assert params["inputs"] == {"sample_table": "samples.tsv"}
+    assert params["sample_columns"] == {"sample": "ID"}
+    define(**entries, sample_table="samples.tsv")
+    params = json.loads((tmp_path / "steps/notebooks/nb01_a.json").read_text())
+    assert params["sample_columns"] == {}
+    with pytest.raises(gm.ConfigError, match="sample_table"):
+        define(**entries, sample_table={"columns": {}})
+
+
 @pytest.mark.parametrize("entries, message", [
     (None, "nb01_a.ipynb, nb02_b.ipynb"),
     ({"nb01_a.ipynb": {}}, "nb02_b.ipynb read"),

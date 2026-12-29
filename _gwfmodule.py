@@ -324,6 +324,20 @@ def _files(value):
     return [str(value)]
 
 
+def _add_sample_table(gwf, params):
+    """
+    `params` of a notebook with the project's `sample_table`, if it has one:
+    its path in `inputs`, and in `sample_columns` what it calls its columns.
+    """
+    table = getattr(gwf, "sample_table", None)  # workflow_from_yaml's
+    if not table:
+        return params
+    if isinstance(table, str):
+        table = {"path": table}
+    return {**params, "inputs": {**params["inputs"], "sample_table": table["path"]},
+            "sample_columns": table.get("columns") or {}}
+
+
 def _notebook_target(root, *, label, notebook, runner, run, lock, params_file,
                      params, output, earlier, options, in_place):
     """
@@ -599,8 +613,8 @@ class Module:
         targets, earlier = [], []
         for notebook in found:
             stem = notebook.removesuffix(".ipynb")
-            params = {"inputs": inputs[notebook], "config": settings,
-                      "files": f"{out}/files"}
+            params = _add_sample_table(self.gwf, {
+                "inputs": inputs[notebook], "config": settings, "files": f"{out}/files"})
             if registry is not None:  # for `like` in the project's notebooks
                 registry[f"{self.prefix}/{name}/{stem}"] = params
             if not enabled:
@@ -713,6 +727,20 @@ PROJECT_SCHEMA = {
                     "description": "Slurm account for every target"},
         "defaults": {"type": "object",
                      "description": "default gwf options for every target"},
+        "sample_table": {
+            "type": ["string", "object", "null"],
+            "required": ["path"], "additionalProperties": False,
+            "description": "the project's own table of samples, given to all notebooks: "
+                           "a tab-separated file with a header and a row per sample, or "
+                           "its path and columns",
+            "properties": {
+                "path": {"type": "string", "description": "the file"},
+                "columns": {"type": "object", "default": {},
+                            "additionalProperties": {"type": "string"},
+                            "description": "what the file calls the columns sample, "
+                                           "population and sex, when not that"},
+            },
+        },
         "modules": {
             "type": "object",
             "description": "one section per module use; the key prefixes its target names",
@@ -954,8 +982,8 @@ def project_notebooks(gwf, entries, root, built):
             runner="tools/run_notebook.py",
             run=f"{_PIXI} run --frozen --manifest-path pixi.toml",
             lock="pixi.lock", params_file=f"steps/notebooks/{stem}.json",
-            params={"inputs": inputs, "config": settings,
-                    "files": entry.get("files", files)},
+            params=_add_sample_table(gwf, {"inputs": inputs, "config": settings,
+                                           "files": entry.get("files", files)}),
             output=done, earlier=earlier, in_place=True,
             options={"cores": 1, "memory": "8g", "walltime": "02:00:00",
                      **entry.get("resources", {})})
@@ -983,6 +1011,7 @@ def workflow_from_yaml(config_path, gwf=None, root=None):
 
         account: my-slurm-account        # optional
         defaults: {walltime: '1:00:00'}  # optional gwf options for all targets
+        sample_table: data/samples.tsv   # optional, given to all notebooks
         modules:
           itrails:                       # key: target-name prefix
             path: modules/itrails        # the module's folder
@@ -1006,7 +1035,8 @@ def workflow_from_yaml(config_path, gwf=None, root=None):
     class ModulesWorkflow(Workflow):
         """
         A Workflow that can carry `waiting`: {prefix: {analysis: reason}}, and
-        `notebooks`: {prefix/analysis/notebook: what it reads}.
+        `notebooks`: {prefix/analysis/notebook: what it reads}, and
+        `sample_table`, as in analyses.yml.
         """
 
     config_path = Path(config_path).resolve()
@@ -1019,6 +1049,7 @@ def workflow_from_yaml(config_path, gwf=None, root=None):
         gwf = ModulesWorkflow(working_dir=str(root), defaults=defaults)
         gwf.waiting = {}
         gwf.notebooks = {}
+        gwf.sample_table = config.get("sample_table")
 
     built, results = {}, {}
     for key, section in config["modules"].items():
