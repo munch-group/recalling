@@ -509,6 +509,42 @@ def test_reads_are_extracted_from_bams(tmp_path):
     assert all(": > " not in t.spec for t in targets["reads"])
 
 
+def test_samples_given_as_bams_are_capped(tmp_path):
+    (tmp_path / "a.bam").write_bytes(b"x")
+    table = write_table(tmp_path / "s.tsv", [[f"S{i}", "F", "a.bam"] for i in range(6)],
+                        ["sample", "sex", "bam"])
+    section = example_section()
+    section["analyses"] = [{"name": "x", "reference": "sim", "samples": table}]
+    section["max_bam_samples"] = 2
+
+    def waits():
+        _, targets = build(tmp_path, section)
+        finished = {t.outputs["bam"]: t.name[-2:] for t in targets["bam"]}
+        return {t.name[-2:]: finished[t.inputs["after"]] if "after" in t.inputs else ""
+                for t in targets["extract"]}
+
+    def make(sample, *files):
+        for f in files:
+            path = tmp_path / "steps/mod/x/samples" / sample / f
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+    fastqs = ["fastq/run1_R1.fastq.gz", "fastq/run1_R2.fastq.gz"]
+    assert waits() == {"S0": "", "S1": "", "S2": "S0", "S3": "S1", "S4": "S2", "S5": "S3"}
+    # extracted but not finished: holds its place, waits for nothing
+    make("S3", *fastqs)
+    assert waits() == {"S3": "", "S0": "", "S1": "S3", "S2": "S0", "S4": "S1", "S5": "S2"}
+    # finished: waits for nothing, and nothing waits for it
+    make("S3", "S3.bam")
+    make("S0", *fastqs, "S0.bam")
+    assert waits() == {"S0": "", "S3": "", "S1": "", "S2": "", "S4": "S1", "S5": "S2"}
+    # more extracted than the limit: none is extracted again
+    for s in ("S1", "S2", "S4"):
+        make(s, *fastqs)
+    assert waits() == {"S0": "", "S3": "", "S1": "", "S2": "", "S4": "", "S5": "S2"}
+    section["max_bam_samples"] = 100
+    assert set(waits().values()) == {""}
+
+
 def test_bam_lines_of_the_sample_table(tmp_path):
     (tmp_path / "a.bam").write_bytes(b"x" * 1000)
     columns = ["sample", "sex", "bam", "bam_md5"]

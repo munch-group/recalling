@@ -58,6 +58,9 @@ Kasper does that. Give the commands instead.
 - Reads given as BAMs: `extract` (scripts/extract_reads.sh) makes the FASTQs
   that `reads` would otherwise get from the user or `download`. One script,
   so one start of the pixi environment per BAM (it can take half a minute).
+  Samples with BAMs are capped like downloads (`queue_extractions`), but until
+  their `bam` is done, because the shards take as much space as the FASTQs.
+  Here a failed sample does hold up those behind it.
 - gwf reruns a target whose output is missing, so intermediates cannot be
   deleted. `reads`, `bam` and `concat` instead empty the FASTQs/shards/chunks keeping their
   mtimes (`keep_intermediate: false`), and targets reading them refuse

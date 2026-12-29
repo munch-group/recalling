@@ -19,7 +19,8 @@ that gwf knows every target and output when the workflow is defined:
   samtools, GATK dictionary); `regions` drafts a regions table from it.
 - per analysis (a cohort of samples on one reference) and sample: `download`
   gets the FASTQs given as URLs, `max_downloads` samples at a time; `extract`
-  makes FASTQs from reads given as BAMs; `reads`
+  makes FASTQs from reads given as BAMs, `max_bam_samples` samples at a
+  time from there to the finished `bam`; `reads`
   concatenates runs, makes an unmapped BAM
   and splits it into shards; `map` marks adapters and maps each shard
   (bwa mem, MergeBamAlignment); `bam` merges the shards, removes duplicates
@@ -211,6 +212,14 @@ SCHEMA = {
             "description": "samples downloaded at the same time, over all "
                            "analyses (about: a rerun while downloads are "
                            "still going can add to them)",
+        },
+        "max_bam_samples": {
+            "type": "integer", "minimum": 1, "default": 16,
+            "description": "samples with reads given as BAMs that are worked "
+                           "on at the same time, from `extract` to the "
+                           "finished `bam`, over all analyses: limits the disk "
+                           "space of their FASTQs and mapping shards (about, "
+                           "like max_downloads)",
         },
         "resources": {**_RESOURCES,
                       "description": "gwf options per step for all analyses"},
@@ -451,10 +460,11 @@ def queue_downloads(m, downloads, limit):
     return after
 
 
-def extract(m, files, directory, settings, options):
+def extract(m, files, after, directory, settings, options):
     """
     The reads of a sample's BAMs as paired FASTQs (scripts/extract_reads.sh):
-    `files` is [(bam, md5, r1, r2)].
+    `files` is [(bam, md5, r1, r2)]. `after` is the finished BAM of the sample
+    that has to be done before this one starts (see `queue_extractions`).
     """
     script = m.script("extract_reads.sh")
     threads = max(int(options.get("cores") or 1) - 1, 0)
@@ -471,9 +481,36 @@ set -euo pipefail
 mkdir -p {os.path.dirname(files[0][2])}
 {body}
 """
-    return AnonymousTarget(inputs={"bams": [path for path, _, _, _ in files]},
+    inputs = {"bams": [path for path, _, _, _ in files]}
+    if after:
+        inputs["after"] = after
+    return AnonymousTarget(inputs=inputs,
                            outputs={"fastqs": [p for _, _, *pair in files for p in pair]},
                            options=options, spec=spec, working_dir=m.workdir)
+
+
+def queue_extractions(m, samples, limit):
+    """
+    For each sample with reads in BAMs, given as (its extracted FASTQs, its
+    finished BAM), a file to wait for, or None, such that about `limit` are
+    worked on at once: each waits for the finished BAM of the one `limit`
+    places before it, when its FASTQs and shards have been emptied.
+
+    Finished samples are not queued. Those extracted but not finished come
+    first: they take up space, so others wait for them, but they wait for
+    nothing themselves, or their reads would be extracted again.
+    """
+    def exists(path):
+        return (m.root / path).exists()
+
+    after = [None] * len(samples)
+    unfinished = [i for i, (_, finished) in enumerate(samples) if not exists(finished)]
+    extracted = [i for i in unfinished if all(map(exists, samples[i][0]))]
+    queue = extracted + [i for i in unfinished if i not in extracted]
+    for first, second in zip(queue, queue[limit:], strict=False):
+        if second not in extracted:
+            after[second] = samples[first][1]
+    return after
 
 
 def reads(m, name, sample, fetched, extracted, n_shards, directory, settings, options):
@@ -792,7 +829,7 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
                                   f"{d}/regions.draft.tsv", resources("regions", None)))
         references[rname] = (indexed.outputs, draft.outputs["regions"])
 
-    cohorts, downloads = {}, {}
+    cohorts, downloads, extractions = {}, {}, {}
     for analysis in m.config["analyses"]:
         name = analysis["name"]
         samples_path = _root_path(m, analysis["samples"])
@@ -811,6 +848,16 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
                 sample["bytes"] = sample_table.total_bytes(sample)
             except (sample_table.SamplesError, OSError) as e:
                 raise gm.ConfigError(f"{prefix}: analysis {name}, sample {sname}: {e}") from None
+            from_bams = []
+            for i, run in enumerate(sample["runs"], start=1):
+                if run["bam"]:
+                    run["r1"], run["r2"] = (m.path(name, "samples", sname, "fastq",
+                                                   f"run{i}_{r}.fastq.gz")
+                                            for r in ("R1", "R2"))
+                    from_bams.append((_root_path(m, run["bam"]), run["bam_md5"],
+                                      run["r1"], run["r2"]))
+            if from_bams:
+                extractions[name, sname] = from_bams
             files = [(run[r], m.path(name, "samples", sname, "fastq",
                                      f"run{i}_{r.upper()}.fastq.gz"),
                       run[f"{r}_bytes"], run[f"{r}_md5"])
@@ -820,6 +867,11 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
                 downloads[name, sname] = files
     waits = dict(zip(downloads, queue_downloads(m, list(downloads.values()),
                                                 m.config["max_downloads"]), strict=True))
+    waits_bam = dict(zip(extractions, queue_extractions(
+        m, [([p for _, _, *pair in files for p in pair],
+             m.path(name, "samples", sname, f"{sname}.bam"))
+            for (name, sname), files in extractions.items()],
+        m.config["max_bam_samples"]), strict=True))
 
     for analysis in m.config["analyses"]:
         name = analysis["name"]
@@ -840,16 +892,9 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
         bams, coverages = {}, {}
         for sname, sample in samples.items():
             d = m.path(name, "samples", sname)
-            from_bams = []
-            for i, run in enumerate(sample["runs"], start=1):
-                if run["bam"]:
-                    run["r1"], run["r2"] = (f"{d}/fastq/run{i}_{r}.fastq.gz"
-                                            for r in ("R1", "R2"))
-                    from_bams.append((_root_path(m, run["bam"]), run["bam_md5"],
-                                      run["r1"], run["r2"]))
-                    continue
-                for r in ("r1", "r2"):
-                    run[r] = _root_path(m, run[r])
+            for run in sample["runs"]:
+                if not run["bam"]:
+                    run["r1"], run["r2"] = (_root_path(m, run[r]) for r in ("r1", "r2"))
             gb = settings["gigabytes_per_shard"]
             n_shards = max(1, math.ceil(sample["bytes"] / (gb * 1e9))) if gb else 1
             fetched = {url: path for url, path, _, _ in downloads.get((name, sname), [])}
@@ -858,9 +903,10 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
                     download(m, downloads[name, sname], waits[name, sname],
                              resources("download", analysis)))
             extracted = []
-            if from_bams:
+            if (name, sname) in extractions:
                 extracted = add("extract", [name, sname],
-                                extract(m, from_bams, d, settings,
+                                extract(m, extractions[name, sname],
+                                        waits_bam[name, sname], d, settings,
                                         resources("extract", analysis))).outputs["fastqs"]
             got = add("reads", [name, sname],
                       reads(m, sname, sample, fetched, extracted, n_shards, d, settings,

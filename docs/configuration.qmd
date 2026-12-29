@@ -63,8 +63,10 @@ and any of the settings below, for this analysis.
 ## Settings
 
 `max_downloads` (default 16) is for the module as a whole: the number of
-samples downloaded at the same time, see [Downloads](#downloads). The others
-can also be given per analysis:
+samples downloaded at the same time, see [Downloads](#downloads). So is
+`max_bam_samples` (default 16): the number of samples given as BAMs that are
+worked on at the same time, see [Reads from BAMs](#reads-from-bams). The
+others can also be given per analysis:
 
 | Key | Default | Meaning |
 |:---|:---|:---|
@@ -163,9 +165,20 @@ lines.
   an error. The name in the BAM is not used, only that in the table.
 - **Disk space**: the FASTQs are about as large as the BAM, and so are the
   temporary files. `reads` empties the FASTQs once it has used them, unless
-  `keep_intermediate` is true. The BAM itself is never changed. Extraction
-  jobs are not limited like downloads: with many large BAMs, add samples to
-  the table in portions.
+  `keep_intermediate` is true. The BAM itself is never changed.
+- **At most `max_bam_samples` samples are worked on at a time**, over all
+  analyses: the `extract` job of the next one waits until the new BAM of an
+  earlier one is finished, when its FASTQs and mapping shards have been
+  emptied. With `keep_intermediate` they are not, and the limit does not
+  save disk space.
+    - A sample that fails holds up those behind it. Correct the problem (or
+      take the sample out of the table) and run `gwf run` again. If Slurm
+      still lists the jobs behind it as waiting, `gwf cancel` those first.
+    - The limit is approximate, like that of downloads: `gwf run` while
+      samples are being worked on can start a few more. It does not apply
+      to samples that were finished before and are made again.
+    - Naming one target to gwf also runs the samples it waits for. To try
+      one sample first, give a sample table with only that one.
 - CRAMs are not supported.
 
 ### Downloads
