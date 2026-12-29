@@ -11,6 +11,7 @@ import gzip
 import hashlib
 import http.server
 import importlib.util
+import json
 import os
 import re
 import subprocess
@@ -101,7 +102,7 @@ def test_example_targets(tmp_path):
     # 3 scaffolds in groups of 2), PAR 1, X 2, Y 1, M 1
     assert counts == {"reference": 1, "regions": 1, "extract": 1, "reads": 4, "map": 8, "bam": 4,
                       "coverage": 4, "sex": 1, "call": 12, "genotype": 12,
-                      "concat": 5}
+                      "concat": 5, "notebooks": 1}
 
 
 def test_targets_are_prefixed_and_write_under_output_dir(tmp_path):
@@ -115,6 +116,8 @@ def test_targets_are_prefixed_and_write_under_output_dir(tmp_path):
 def test_specs_run_in_tool_env_and_are_stamped(tmp_path):
     gwf, targets = build(tmp_path)
     for target in gwf.targets.values():
+        if target in targets["notebooks"]:
+            continue  # they have an environment of their own
         assert "pixi.lock sha256" in target.spec
         assert "run --frozen" in target.spec and "-e tool" in target.spec
     assert "regions.py sha256" in targets["call"][0].spec
@@ -896,3 +899,168 @@ def test_wrong_reference_is_an_error_when_nothing_waits(tables, tmp_path):
     later = {"path": "user", "analyses": [{"name": "c", "table": "@user:row/nope:out"}]}
     with pytest.raises(gm.ConfigError, match="no target user_row_nope"):
         tables(user=user, later=later)
+
+
+def summary_params(tmp_path, analysis="example"):
+    return json.loads((tmp_path / f"steps/mod/notebooks/{analysis}/nb01_summary.json").read_text())
+
+
+def test_summary_notebook(tmp_path):
+    gwf, targets = build(tmp_path)
+    assert [t.name for t in targets["notebooks"]] == ["mod_notebooks_example_nb01_summary"]
+    inputs = summary_params(tmp_path)["inputs"]
+    assert inputs["samples"].endswith("samples.tsv") and inputs["regions"].endswith("regions.tsv")
+    assert set(inputs["coverage"]) == {"F1", "F2", "M1", "M2"}
+    assert sorted(inputs["genotypes"].values()) == sorted(
+        t.outputs["vcf"] for t in targets["concat"])
+    assert not build(tmp_path, {**example_section(), "notebooks": False})[1]["notebooks"]
+
+
+def test_summary_notebook_before_calling(tmp_path):
+    section = example_section()
+    del section["analyses"][0]["regions"]
+    gwf, targets = build(tmp_path, section)
+    assert len(targets["notebooks"]) == 1
+    inputs = summary_params(tmp_path)["inputs"]
+    assert inputs["regions"] == targets["regions"][0].outputs["regions"]
+    assert inputs["genotypes"] == {}
+
+
+# -- notebooks -----------------------------------------------------------
+
+def _notebook(path, *sources, outputs=(), text="Title"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cells = [{"cell_type": "markdown", "id": "t", "metadata": {}, "source": [text]}]
+    cells += [{"cell_type": "code", "id": f"c{i}", "metadata": {}, "source": [s],
+               "execution_count": None, "outputs": list(outputs)}
+              for i, s in enumerate(sources)]
+    path.write_text(json.dumps({"cells": cells, "metadata": {}, "nbformat": 4,
+                                "nbformat_minor": 5}))
+
+
+STREAM = {"output_type": "stream", "name": "stdout", "text": ["1"]}
+
+
+def test_every_standard_notebook_must_be_named(tmp_path):
+    module = tmp_path / "module"
+    (module / "tools").mkdir(parents=True)
+    (module / "tools/run_notebook.py").write_text("")
+    for name in ("nb02_b", "nb01_a", "scratch"):
+        _notebook(module / f"notebooks/{name}.ipynb", "1")
+    gwf = Workflow(working_dir=str(tmp_path))
+    with _nowarn():
+        m = gm.Module(module, gwf, {"rate": 1}, {"type": "object"}, prefix="x",
+                      output_dir="steps/x")
+        with pytest.raises(gm.ConfigError, match="nb02_b"):
+            m.notebooks({"name": "a"}, {"nb01_a.ipynb": {}})
+        first, second = m.notebooks({"name": "a"}, {
+            "nb02_b.ipynb": {}, "nb01_a.ipynb": {"t": ["one", "two"], "none": None}})
+    assert first.name == "x_notebooks_a_nb01_a"
+    assert first.inputs["files"] == ["one", "two"] and first.inputs["earlier"] == []
+    assert second.inputs["earlier"] == [first.outputs["notebook"]]
+    params = json.loads((tmp_path / "steps/x/notebooks/a/nb01_a.json").read_text())
+    assert params["config"] == {"rate": 1, "name": "a"}
+
+
+def test_notebook_names(tmp_path):
+    for name in ("nb10_c", "nb02_b", "example"):
+        _notebook(tmp_path / f"{name}.ipynb")
+    assert gm.find_notebooks(tmp_path) == ["nb02_b.ipynb", "nb10_c.ipynb"]
+    _notebook(tmp_path / "nb3_x.ipynb")
+    with pytest.raises(gm.ConfigError, match="nb3_x"):
+        gm.find_notebooks(tmp_path)
+
+
+def test_notebook_hash_is_of_the_code(tmp_path):
+    runner = _load(ROOT / "tools/run_notebook.py", "_test_runner")
+    a, b = tmp_path / "a.ipynb", tmp_path / "b.ipynb"
+    _notebook(a, "x = 'æ'")
+    _notebook(b, "x = 'æ'", outputs=[STREAM], text="Other text")
+    assert gm.notebook_hash(a) == gm.notebook_hash(b) == runner.code_hash(runner.read(a))
+    _notebook(b, "x = 2")
+    assert gm.notebook_hash(a) != gm.notebook_hash(b)
+
+
+def _git(folder, *args):
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+                    "-C", str(folder), *args], check=True, capture_output=True)
+
+
+def test_new_outputs_of_a_notebook_are_not_changes(tmp_path):
+    nb = tmp_path / "notebooks/nb01_a.ipynb"
+    _notebook(nb, "print(1)")
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "-A")
+    _git(tmp_path, "commit", "-qm", "x")
+    _notebook(nb, "print(1)", outputs=[STREAM])
+    assert not gm.git_state(tmp_path)["dirty"]
+    _git(tmp_path, "add", "-A")
+    assert not gm.git_state(tmp_path)["dirty"]
+    _notebook(nb, "print(1)", outputs=[STREAM], text="Other text")
+    assert gm.git_state(tmp_path)["dirty"]
+    _notebook(nb, "print(2)")
+    assert gm.git_state(tmp_path)["dirty"]
+
+
+@pytest.fixture
+def project(tmp_path):
+    """Defines a project that uses this module and has its own notebooks."""
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools/run_notebook.py").write_text("")
+
+    def define(entries, names=("nb01_a", "nb02_b"), **section):
+        for name in names:
+            _notebook(tmp_path / f"notebooks/{name}.ipynb", "1")
+        config = {"modules": {"mod": {"path": str(ROOT), **example_section(), **section}}}
+        if entries is not None:
+            config["notebooks"] = entries
+        (tmp_path / "analyses.yml").write_text(yaml.safe_dump(config))
+        with _nowarn():
+            return gm.workflow_from_yaml(tmp_path / "analyses.yml")[0].targets
+
+    return define
+
+
+def test_project_notebooks_run_in_place_in_order(project, tmp_path):
+    entries = {"nb02_b.ipynb": {"inputs": {"s": "@mod:notebooks:notebook"}},
+               "nb01_a.ipynb": {"inputs": {}}}
+    targets = project(entries)
+    first, second = targets["notebooks_nb01_a"], targets["notebooks_nb02_b"]
+    assert second.inputs["earlier"] == [first.outputs["done"]]
+    standard = gm.find_notebooks(ROOT / "notebooks")
+    assert len(second.inputs["files"]) == len(example_section()["analyses"]) * len(standard)
+    assert "--in-place" in first.spec and str(tmp_path) not in first.spec
+    # the notebook changes when it runs, so gwf must not follow the file
+    assert not any(p.endswith("nb01_a.ipynb") for p in
+                   first.flattened_inputs() + first.flattened_outputs())
+    _notebook(tmp_path / "notebooks/nb01_a.ipynb", "1", outputs=[STREAM])
+    assert project(entries, names=())["notebooks_nb01_a"].spec == first.spec
+    _notebook(tmp_path / "notebooks/nb01_a.ipynb", "2")
+    assert project(entries, names=())["notebooks_nb01_a"].spec != first.spec
+
+
+@pytest.mark.parametrize("entries, message", [
+    (None, "nb01_a.ipynb, nb02_b.ipynb"),
+    ({"nb01_a.ipynb": {}}, "nb02_b.ipynb read"),
+    ({"nb01_a.ipynb": {}, "nb02_b.ipynb": {}, "nb03_c.ipynb": {}}, "nb03_c"),
+    ({"nb01_a.ipynb": {"like": "mod/nope/nb01_x"}, "nb02_b.ipynb": {}}, "no such standard"),
+])
+def test_wrong_project_notebooks_are_errors(project, entries, message):
+    with pytest.raises(gm.ConfigError, match=message):
+        project(entries)
+
+
+@pytest.mark.filterwarnings("ignore")
+def test_project_notebooks_wait_with_their_inputs(tables, tmp_path):
+    (tmp_path / "tools").mkdir()
+    (tmp_path / "tools/run_notebook.py").write_text("")
+    tables(user=USER)  # writes analyses.yml
+    for name in ("nb01_a", "nb02_b", "nb03_c"):
+        _notebook(tmp_path / f"notebooks/{name}.ipynb", "1")
+    config = yaml.safe_load((tmp_path / "analyses.yml").read_text())
+    config["notebooks"] = {"nb01_a.ipynb": {}, "nb03_c.ipynb": {},
+                           "nb02_b.ipynb": {"inputs": {"rows": "@user:row:out"}}}
+    (tmp_path / "analyses.yml").write_text(yaml.safe_dump(config, sort_keys=False))
+    with pytest.warns(UserWarning, match="nb02_b .and the later ones. waits"):
+        gwf, _ = gm.workflow_from_yaml(tmp_path / "analyses.yml")
+    assert [n for n in gwf.targets if n.startswith("notebooks_")] == ["notebooks_nb01_a"]

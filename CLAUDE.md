@@ -11,6 +11,14 @@ gwf project that lists it in its own `analyses.yml`.
   `build(gwf, config, *, prefix, output_dir, run_prefix)`, which adds the
   targets and returns them as `{step: [targets]}`. The module's own code.
 - `scripts/`: the programs targets run, in the pixi `tool` environment.
+- `notebooks/`: the standard notebooks, run for every analysis in name order
+  (`nb01_*.ipynb`, `nb02_*.ipynb`, ...; others are not run). `build()` says
+  what each reads (`m.notebooks`). `nb01_summary` is in every module and
+  gives `samples`, `populations`, `sexes`, `chromosomes`, `regions` and
+  `parameters` the same names everywhere; keep it in step with SCHEMA.
+  Kasper writes the rest and decides which other notebooks there are. They have
+  their own environment, `notebooks/pixi.toml` and `pixi.lock`. See
+  docs/developing.qmd.
 - `workflow.py`, `_gwfmodule.py`, `tools/`, `.github/workflows/`:
   owned by the template. Do not edit them here; changes belong in
   munch-group-tool and arrive with `copier update`.
@@ -77,7 +85,9 @@ Kasper does that. Give the commands instead.
   workflow has yet to make the file).
 - Every configuration key is in `SCHEMA` with a description.
 - External data: https, a versioned source, a sha256 check in the target.
-- After changing pixi.toml: `pixi install --all`, commit pixi.lock.
+- After changing pixi.toml: `pixi install --all`, commit pixi.lock. After
+  changing notebooks/pixi.toml: `pixi install --manifest-path
+  notebooks/pixi.toml`, commit notebooks/pixi.lock.
 
 ## Checks
 

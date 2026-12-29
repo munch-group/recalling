@@ -21,7 +21,9 @@ has uncommitted changes, including untracked files that are not ignored. Set
 `GWF_ALLOW_DIRTY=1` while developing; `provenance.json` then records the
 changes. Outputs (`steps/`), gwf's state (`.gwf/`) and pixi's environments
 (`.pixi/`) must be ignored by `.gitignore`. Changes to `.gwfconf.json` are
-not counted: it holds gwf's runtime settings.
+not counted: it holds gwf's runtime settings. Nor are new outputs of a
+committed notebook, as running it in place makes them; changes to the text of
+its cells are.
 
 ## When targets rerun
 

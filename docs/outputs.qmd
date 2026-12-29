@@ -45,3 +45,12 @@ Records written every time the workflow is defined:
 | `config.yml` | the configuration used, with defaults filled in |
 | `provenance.json` | the module's and project's commits and uncommitted changes, the sha256 of `pixi.lock` and of the configuration, gwf's version |
 | `provenance-history.jsonl` | a time-stamped line each time `provenance.json` changed |
+
+## Standard notebooks
+
+The step `notebooks` runs the module's standard notebooks for each analysis
+(output key `notebook`), into `notebooks/<analysis>/` under the module's
+`output_dir`. `nb01_summary.ipynb` makes what the project gives the module
+(samples, populations, sexes, chromosomes, regions, parameters) and the paths
+of the results available. A project can copy the notebooks and have its
+copies run instead: see [Use as a submodule](submodule.qmd#notebooks).

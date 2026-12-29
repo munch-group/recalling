@@ -1,0 +1,25 @@
+# The environment of the module's standard notebooks. It is apart from the
+# module's own pixi.toml on purpose: targets rerun when the module's
+# pixi.lock changes, and a new plotting package should not rerun the analyses.
+#
+# A project's copies of the notebooks run in the project's environment, so
+# prefer packages the munch-group-project template has (these).
+#
+# After changing this file, run `pixi install --manifest-path
+# notebooks/pixi.toml` and commit notebooks/pixi.lock.
+
+[workspace]
+name = "recalling-notebooks"
+channels = ["conda-forge", "bioconda", "munch-group"]
+platforms = ["linux-64", "osx-arm64"]
+
+[dependencies]
+python = "3.13.*"
+ipykernel = "*"
+nbclient = "*"
+nbformat = "*"
+numpy = "*"
+pandas = "*"
+pyyaml = "*"
+matplotlib = "*"
+seaborn = "*"

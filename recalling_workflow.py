@@ -108,7 +108,7 @@ GENOTYPE_OPTIONS = ("--include-non-variant-sites --max-genotype-count 3000 "
 
 _RESOURCES = {
     "type": "object", "additionalProperties": False,
-    "properties": {step: gm.RESOURCES_SCHEMA for step in STEPS},
+    "properties": {step: gm.RESOURCES_SCHEMA for step in (*STEPS, "notebooks")},
 }
 
 _NAME = r"^[A-Za-z0-9_.-]+$"
@@ -214,6 +214,7 @@ SCHEMA = {
         },
         "resources": {**_RESOURCES,
                       "description": "gwf options per step for all analyses"},
+        "notebooks": gm.NOTEBOOKS_SCHEMA,
         "analyses": {
             "type": "array", "minItems": 1,
             "items": {
@@ -755,6 +756,9 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
     <prefix>_<step>_A_S[_NNNN], <prefix>_sex_A, <prefix>_call_A_S_B_pP,
     <prefix>_genotype_A_B_fF_mM_NNNNN, <prefix>_concat_A_B_fF_mM.
 
+    `notebooks` (`notebook`) runs the module's standard notebooks for each
+    analysis: {output_dir}/notebooks/{analysis}/nb01_summary.ipynb, ...
+
     `config` is the module's section of analyses.yml (see SCHEMA). Target
     names start with `prefix`. `run_prefix` replaces the command prefix that
     runs the tools in this module's pixi `tool` environment.
@@ -877,9 +881,17 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
                                f"{d}/{sname}.coverage.tsv", resources("coverage", analysis)))
             coverages[sname] = cov.outputs["coverage"]
 
-        add("sex", [name], sex(m, regions or draft, samples_path, coverages,
-                               settings["sex_min_length"], m.path(name, "sex"),
-                               resources("sex", analysis)))
+        checked = add("sex", [name], sex(m, regions or draft, samples_path, coverages,
+                                         settings["sex_min_length"], m.path(name, "sex"),
+                                         resources("sex", analysis)))
+
+        def notebooks(genotypes, analysis=analysis, regions=regions or draft,
+                      samples_path=samples_path, coverages=coverages, checked=checked):
+            targets["notebooks"] += m.notebooks(analysis, {
+                "nb01_summary.ipynb": {
+                    "samples": samples_path, "regions": regions, "coverage": coverages,
+                    "sex_check": checked.outputs["samples"], "genotypes": genotypes},
+            }, memory="4g", walltime="00:30:00")
 
         unsexed = [s for s, v in samples.items() if not v["sex"]]
         if rows is None or unsexed:
@@ -892,6 +904,7 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
             warnings.warn(f"{prefix}: analysis {name} stops before calling: "
                           f"{'; '.join(why)}. See {m.path(name, 'sex')}/ once "
                           f"coverage has run.", stacklevel=2)
+            notebooks({})
             continue
 
         gvcfs = {}
@@ -906,6 +919,7 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
 
         sexes = {s: v["sex"] for s, v in samples.items()}
         classes = regions_table.genotyping_classes(rows, sexes.values())
+        genotypes = {}
         for klass, class_rows in classes.items():
             batch, f, mm = klass
             label = f"batch_{batch}_fploidy_{f}_mploidy_{mm}"
@@ -924,8 +938,10 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
                                         f"{label}_chunk_{k:05d}.vcf.gz"),
                                  settings, resources("genotype", analysis)))
                 chunk_files.append(t.outputs["vcf"])
-            add("concat", [name, batch, f"f{f}", f"m{mm}"],
+            genotypes[label] = add(
+                "concat", [name, batch, f"f{f}", f"m{mm}"],
                 concat(m, chunk_files, m.path(name, "genotypes", f"{label}.vcf.gz"),
-                       settings, resources("concat", analysis)))
+                       settings, resources("concat", analysis))).outputs["vcf"]
+        notebooks(genotypes)
 
     return dict(targets)

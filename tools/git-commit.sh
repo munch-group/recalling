@@ -7,9 +7,12 @@
 #
 # Needs ANTHROPIC_API_KEY for the message; without it, runs plain
 # `git commit`. Notebook diffs use nbdime when it is installed, so that
-# re-executed notebooks (outputs only) do not drown the code changes. In a
-# walls box (WALLS_BOX=1) git cannot reach GitHub: it prints the walls
-# command instead of pushing.
+# re-executed notebooks (outputs only) do not drown the code changes.
+#
+# In a folder that walls boxes can write, `git push` would run what a box put
+# in .git/config and .git/hooks, with your login. There it pushes with
+# `walls push`, which shows what it sends and asks. Inside a box
+# (WALLS_BOX=1), where nothing can be pushed, it prints that command.
 set -euo pipefail
 
 YELLOW=$'\e[33m'
@@ -82,10 +85,32 @@ else
   git commit "$@"
 fi
 
+# Whether this repository lies in a folder that a walls box can write
+# (`walls config walled` lists them, as "KIND  /PATH").
+walled() {
+  command -v walls >/dev/null || return 1
+  local top line place list
+  top=$(pwd -P)
+  # When walls cannot say, `walls push` is the safe way.
+  list=$(walls config walled 2>/dev/null) || return 0
+  while IFS= read -r line; do
+    case "$line" in */*) ;; *) continue ;; esac
+    place="/${line#*/}"
+    place="${place%  (missing)}"
+    case "$top/" in "${place%/}"/*) return 0 ;; esac
+  done <<< "$list"
+  return 1
+}
+
 branch=$(git branch --show-current)
+[ -n "$branch" ] || exit 0  # not on a branch: nothing to push
 if [ "${WALLS_BOX:-}" = 1 ]; then
   echo "In a walls box: push with 'walls push $branch' in a terminal outside the box."
   exit 0
+fi
+cd "$(git rev-parse --show-toplevel)"
+if walled; then
+  exec walls push "$branch"
 fi
 read -r -p "${YELLOW}Push $branch? ${RESET}[Y/n] " choice
 case "$choice" in

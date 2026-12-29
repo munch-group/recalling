@@ -8,6 +8,7 @@ title: Developing the module
 |:---|:---|:---|
 | `recalling_workflow.py` | `SCHEMA` and `build()`: the module's targets | you |
 | `scripts/` | the programs the targets run, in the `tool` environment | you |
+| `notebooks/` | the standard notebooks, `nb01_*.ipynb`, ..., and their environment | you |
 | `analyses.yml` | the standalone workflow's configuration | you |
 | `pixi.toml`, `pixi.lock` | environments: `default` (workflow definition, tests), `tool`, `docs` | you, on the template's base |
 | `test/` | unit tests | you |
@@ -35,6 +36,79 @@ Files owned by the template are replaced by template updates: change them in
   it reads. Write outputs to a temporary name and move them into place last,
   so a failed job leaves no output that looks complete.
 - Refer to the module's files with `m.script(name)` and `m.file(path)`.
+- Do not read input files in `build()`: they may be made by the workflow.
+  The exception is a file that decides which targets there are: read it with
+  `m.table()`, below.
+
+### Files that decide which targets there are
+
+gwf needs the list of targets before anything runs. When that list follows
+from a file (one target per sample of a table, say), `build()` has to read
+the file, and a target of the parent project or another module may be what
+makes it. `m.table()` handles this the same way in every module:
+
+```python
+for analysis in m.config["analyses"]:
+    samples = m.table(analysis["samples"], read=read_samples,
+                      analysis=analysis["name"])
+    if samples is None:
+        continue        # not ready: no targets for this analysis yet
+    for sample in samples:
+        ...
+```
+
+| The file | `m.table()` |
+|:---|:---|
+| exists, and is not made by the workflow or is up to date | returns `read(path)` (without `read`: the path) |
+| does not exist, but a target defined earlier makes it | warns and returns `None` |
+| exists, but the target that makes it has to run again because its inputs are newer | warns and returns `None` |
+| does not exist, and no target makes it | is a `ConfigError` |
+
+Give the file as an input of the targets that read it too. Say in the
+[Configuration](configuration.qmd) page which settings are such tables, and
+link to [Tables made by the
+workflow](submodule.qmd#tables-made-by-the-workflow) for how to use them.
+
+## Standard notebooks
+
+The notebooks in `notebooks/` named `nb01_<name>.ipynb`, `nb02_<name>.ipynb`,
+... are the module's standard analyses of its results: the workflow runs them
+for every analysis, here and in parent projects. Which there are is up to
+you. Say in `build()` what each of them reads:
+
+```python
+targets["notebooks"] += m.notebooks(analysis, {
+    "nb01_summary.ipynb": {"windows": gc.outputs["windows"]},
+    "nb02_other.ipynb": {"summary": summary.outputs["summary"]},
+}, memory="2g")
+```
+
+- They run in name order, and each depends on its inputs and on all the
+  earlier ones: when one reruns, so do those after it. Their results are in
+  `<output_dir>/notebooks/<analysis>/`; the files here are not changed.
+- The first cell reads what the notebook needs: copy it from
+  `nb01_summary.ipynb` and keep the line `PARAMS = ...`, which
+  `pixi run copy-notebooks` changes in a project's copy. It gives
+  `inputs` (as in `build()`), `config` (the analysis's settings) and `files`,
+  a folder for files that later notebooks read.
+- `nb01_summary.ipynb` is in every module. Its first cells make what the
+  project gives the module available under the same names everywhere:
+  `analysis`, `samples`, `populations`, `sexes`, `chromosomes`, `regions` and
+  `parameters` (`None` for what the module is not given). Fill in the
+  `metadata` cell for your module, and give the tables it reads, such as a
+  sample table, as inputs in `build()`. Copy the cells to other notebooks
+  that need them.
+- Notebooks named otherwise are not run: use them for trying things out.
+- Leave heavy computations to `scripts/`, and let the notebooks read tables
+  and plot them.
+- They have an environment of their own, `notebooks/pixi.toml`, so that a new
+  plotting package does not rerun the analyses. After changing it, run
+  `pixi install --manifest-path notebooks/pixi.toml` and commit
+  `notebooks/pixi.lock`.
+
+To write one, run the workflow once (`pixi run smoke`), open the notebook with
+the environment in `notebooks/.pixi/envs/default` as kernel, and point
+`PARAMS` at the analysis to try it on.
 
 ## Checks
 
@@ -73,7 +147,7 @@ On `main`, with everything committed:
 ```{.bash filename="Terminal"}
 pixi run release minor --dry-run   # the checks, and the version it would release
 pixi run release minor             # or major, patch, an exact version; --pre for an rc
-walls push main                    # or git push
+walls push main                    # git push, if no walls box ever ran in this folder
 ```
 
 `tools/release.sh` needs no network or login. It takes the next version from

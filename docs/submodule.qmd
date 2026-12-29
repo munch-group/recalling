@@ -6,6 +6,18 @@ A parent project combines modules by adding them as git submodules and listing
 them in its own `analyses.yml`. All targets end up in one gwf workflow, so gwf
 works out the dependencies between modules from the files they declare.
 
+What this looks like in practice (adding a module with `pixi run add-module`,
+its entry in `analyses.yml`, running and updating it) is shown in the
+project guide's
+[Workflows and analysis modules](https://munch-group.github.io/project-guide/guides/workflows.html).
+A new parent project is easiest made from the
+[munch-group-project](https://github.com/munch-group/munch-group-project)
+template, which sets up everything listed below (see the guide's
+[Start your project](https://munch-group.github.io/project-guide/guides/start_project.html)).
+[relate1Kgenomes](https://github.com/munch-group/relate1Kgenomes) and
+[baboon-itrails](https://github.com/munch-group/baboon-itrails) are complete
+examples. The rest of this page is what the parent needs underneath.
+
 ## Add the module
 
 ```{.bash filename="Terminal"}
@@ -73,6 +85,135 @@ A string value starting with `@` refers to outputs of a module listed
 `@@` stands for a literal `@`. For wiring that this cannot express, call the
 modules' `build()` from Python instead: `workflow_from_yaml` in
 `_gwfmodule.py` shows how, and `build()` returns the targets by step.
+
+## Notebooks
+
+The workflow runs the module's standard notebooks for every analysis, into
+`steps/<key>/notebooks/<analysis>/` (`notebooks: false` in the module's
+section turns them off). To change or extend them, copy them to the project:
+
+```{.bash filename="Terminal"}
+pixi run copy-notebooks recalling genome   # module and analysis
+```
+
+The copies are the project's own: `notebooks/nb01_recalling_summary.ipynb`
+and so on, with the next free numbers. Edit and commit them like any other
+file. `gwf run` runs all of the project's `notebooks/nb01_*.ipynb`,
+`nb02_*.ipynb`, ... **in place**, in name order, in the project's own
+environment, when their code, their inputs or an earlier notebook changed.
+What they read is in `analyses.yml`, which the copy command fills in:
+
+```yaml
+notebooks:
+  nb01_recalling_summary.ipynb: {like: recalling/genome/nb01_summary}
+  nb02_compare.ipynb:        # your own
+    inputs:
+      results: "@recalling:sex/genome:samples"
+    settings: {cutoff: 0.5}  # added to the notebook's `config`
+    resources: {memory: 16g}
+  nb03_figures.ipynb: {}     # needs only the earlier notebooks
+```
+
+- Every `nbNN_*` notebook needs an entry; notebooks named otherwise are not
+  run.
+- Commit edits before `gwf run`, as with any other file. Afterwards, commit
+  the notebooks again with their new outputs; new outputs alone do not keep
+  the workflow from running.
+- If you change a notebook's code while its job waits or runs, the job fails
+  and leaves your file alone. Commit, and run gwf again. In an editor that has
+  the notebook open, reload it after a run.
+- When a cell fails, the notebook up to there is in
+  `steps/notebooks/<name>.failed.ipynb`.
+- A notebook that writes files for later ones writes them in the folder
+  `files` of its first cell, under `steps/`. Untracked files elsewhere in the
+  project keep the workflow from running.
+
+This needs `HELPER_VERSION` 1.3 or later in `_gwfmodule.py`, in the project and all its
+modules: older ones refuse to run while notebooks have uncommitted outputs.
+
+## Tables made by the workflow
+
+Some modules read a table to know which targets to make, for example one per
+sample. An earlier module, or a step of the project itself, can make that
+table: give its path in `analyses.yml` like that of any other file. gwf reads
+it when it starts, so **run gwf twice**:
+
+```{.bash filename="Terminal"}
+pixi run gwf run    # makes the table
+pixi run gwf run    # when that is done: the targets that follow from it
+```
+
+After the first run, and whenever the table's own inputs have changed, a
+warning says which analyses wait for which target, and they have no targets
+until then. Analyses that refer to theirs with `@` wait too. Nothing is
+started from an old table, and jobs that are already running go on. gwf
+deletes the logs of targets that are not in the workflow, so those of the
+waiting analyses go (`gwf config set clean_logs false` keeps them).
+
+Whether a table is out of date goes by the times of the files: when only the
+script that makes it has changed, run that target by name first
+(`gwf run project_samples`).
+
+### A step of the project itself
+
+The project's own steps go in one `<name>_workflow.py` at its root, a module
+like the others, listed in `analyses.yml` before the modules that use its
+outputs. The table must be among the target's `outputs`: that is how the
+other modules know that it will be made.
+
+```{.python filename="project_workflow.py"}
+import importlib.util
+from pathlib import Path
+
+from gwf import AnonymousTarget
+
+HERE = Path(__file__).parent.resolve()
+_spec = importlib.util.spec_from_file_location("_project_gwfmodule", HERE / "_gwfmodule.py")
+gm = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(gm)
+
+SCHEMA = {"type": "object", "properties": {}, "additionalProperties": False}
+
+
+def build(gwf, config, *, prefix="project", output_dir="steps/project", run_prefix=None):
+    m = gm.Module(HERE, gwf, config, SCHEMA, prefix=prefix,
+                  output_dir=output_dir, run_prefix=run_prefix)
+    record = "data/samples.tsv"
+    table = m.path("samples.tsv")
+    script = m.script("make_samples.py")
+    spec = f"""
+{m.stamp(script)}
+set -euo pipefail
+{m.run} python {script} {record} > {table}.tmp
+mv {table}.tmp {table}
+"""
+    target = AnonymousTarget(
+        inputs={"record": record}, outputs={"samples": table},
+        options={"cores": 1, "memory": "2g", "walltime": "01:00:00"},
+        spec=spec, working_dir=m.workdir)
+    return {"samples": [gwf.target_from_template(m.target_name("samples"), target)]}
+```
+
+```{.yaml filename="analyses.yml"}
+modules:
+  project:
+    path: .
+  other:
+    path: modules/other-module
+    analyses:
+      - name: all
+        samples: steps/project/samples.tsv
+```
+
+`m.run` uses a `tool` environment, which the project's `pixi.toml` needs:
+
+```{.toml filename="pixi.toml"}
+[feature.tool.dependencies]
+python = "3.13.*"
+
+[environments]
+tool = { features = ["tool"], no-default-feature = true }
+```
 
 ## Several uses of one module
 

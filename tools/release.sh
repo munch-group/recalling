@@ -14,7 +14,8 @@
 # `pixi run release-check` (tools/release-check.sh: the repository's checks
 # in a fresh clone) and commits the new version as "Release vX.Y.Z": in
 # pyproject.toml when that has the version (a library), otherwise in
-# pixi.toml. Then push main (`walls push main` in a walls box). That is all:
+# pixi.toml. Then push main: `git push`, or `walls push main` outside the box
+# where walls boxes are used in this folder. Do not push a tag. That is all:
 # the Tests workflow's release job runs when the tests pass on main and the
 # version is newer than every release, and creates the tag and the GitHub
 # release on the commit pushed (in a library, the tag starts the PyPI and
@@ -118,8 +119,10 @@ git commit -q -m "Release v$version" "$file"
 sha=$(git rev-parse HEAD)
 name=$(basename "$(git remote get-url origin 2>/dev/null || pwd)" .git)
 cat <<EOF
-Committed $(git rev-parse --short HEAD) "Release v$version". Push main (walls push main) and
-GitHub releases it as v$version once the Tests workflow passes.
+Committed $(git rev-parse --short HEAD) "Release v$version". Push main, and GitHub
+releases it as v$version once the Tests workflow passes:
+  walls push main    in a terminal outside the box, where walls boxes are used in this folder
+  git push           otherwise
 EOF
 if [ -f module.yml ]; then
   cat <<EOF

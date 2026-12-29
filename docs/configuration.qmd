@@ -226,3 +226,8 @@ threads of bwa mem, HaplotypeCaller and GenomicsDBImport.
 | `path` | folder of the module |
 | `output_dir` | folder for all of the module's output, default `steps/<key>` |
 | `run_prefix` | replaces the command that runs tools in the module's pixi `tool` environment, e.g. `""` to use the programs on `PATH` (not reproducible) |
+
+## Notebooks
+
+`notebooks: false` in the module's section turns the module's standard notebooks
+off; their gwf options are those of the step `notebooks` under `resources`.
