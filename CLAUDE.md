@@ -55,6 +55,8 @@ Kasper does that. Give the commands instead.
   for the one `max_downloads` before it. Only samples with files missing are
   chained, at definition time, or a rerun of one would repeat all behind it;
   and the job exits 0 when incomplete, or Slurm's afterok would block them.
+  It uses only the URL given (https): whole files from ENA's http server had
+  wrong md5s. An analysis with `download_only` has only these jobs.
 - Reads given as BAMs: `extract` (scripts/extract_reads.sh) makes the FASTQs
   that `reads` would otherwise get from the user or `download`. One script,
   so one start of the pixi environment per BAM (it can take half a minute).

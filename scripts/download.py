@@ -6,6 +6,8 @@ Download files, resuming where an earlier attempt stopped.
 Each file is written to FILE.part, which is kept when the download stops and
 continued by the next attempt, also in another job. It becomes FILE once it
 has the right size and md5. Files already there are not downloaded again.
+Only the URL given is used: of files that came whole from ENA's http server,
+three of three had a wrong md5 (2026-12-30), and its ftp server refused.
 Stops after N seconds, to end before the job's walltime does. Exits with 1
 if a file is missing at the end, after trying all of them.
 
@@ -19,10 +21,17 @@ import subprocess
 import sys
 import time
 
-#: Attempts in a row that get nothing before a file is given up, and the
-#: seconds to wait after the first of them (doubled each time).
-ATTEMPTS = 6
+#: Seconds to wait after an attempt that gets nothing (doubled each time, up
+#: to LONGEST_WAIT), and for how long to go on like that before a file is given
+#: up: ENA's server can answer 503 for a while.
 WAIT = 30
+LONGEST_WAIT = 600
+PATIENCE = 6 * 3600
+#: Attempts in a row before a file is given up that the server says is not
+#: there (4xx), or started over because the server cannot continue a download.
+ATTEMPTS = 6
+#: Times a file may turn out wrong when it is complete before it is given up.
+WRONG = 3
 
 
 def md5_of(path):
@@ -33,28 +42,20 @@ def md5_of(path):
     return digest.hexdigest()
 
 
-def sources(url, md5):
-    """
-    The URL, and for ENA the same file without TLS: its https server is
-    sometimes down while the others work. Only with an md5 to check.
-    """
-    host = "https://ftp.sra.ebi.ac.uk/"
-    if md5 and url.startswith(host):
-        return [url] + [f"{s}://{url[len('https://'):]}" for s in ("http", "ftp")]
-    return [url]
-
-
 def size_of(path):
     return os.path.getsize(path) if os.path.exists(path) else 0
 
 
 def curl(url, part, seconds):
-    """Continue `part` from `url`; curl's exit status."""
-    return subprocess.run(
+    """Continue `part` from `url`; curl's exit status and the HTTP status."""
+    done = subprocess.run(
         ["curl", "-fsSL", "--continue-at", "-", "--connect-timeout", "60",
          # give up a connection that stalls; old files can take minutes to start
          "--speed-limit", "10000", "--speed-time", "600",
-         "--max-time", str(max(1, int(seconds))), "-o", part, url]).returncode
+         "--max-time", str(max(1, int(seconds))),
+         "--write-out", "%{http_code}", "-o", part, url],
+        stdout=subprocess.PIPE, text=True)
+    return done.returncode, int(done.stdout or 0)
 
 
 def fetch(url, path, size, md5, deadline, wait):
@@ -63,42 +64,58 @@ def fetch(url, path, size, md5, deadline, wait):
         print(f"already downloaded: {path}", flush=True)
         return True
     part = f"{path}.part"
-    failures = 0
-    while failures < ATTEMPTS:
-        for source in sources(url, md5):
-            before = size_of(part)
-            if before > size:
+    failures = wrong = 0  # attempts in a row that got nothing; complete but wrong
+    progress = time.time()
+
+    def pause(times):
+        time.sleep(max(0, min(wait * 2 ** (times - 1), LONGEST_WAIT,
+                              deadline - time.time())))
+
+    while True:
+        before = size_of(part)
+        if before > size:
+            os.remove(part)
+            before = 0
+        status = code = 0
+        if before < size:
+            if time.time() >= deadline:
+                print(f"out of time: {path} has {before} of {size} bytes", flush=True)
+                return False
+            print(f"{url}: from byte {before} of {size}", flush=True)
+            status, code = curl(url, part, deadline - time.time())
+        now = size_of(part)
+
+        if now == size or status == 0:  # complete
+            if now == size and (not md5 or md5_of(part) == md5):
+                os.replace(part, path)
+                return True
+            problem = "wrong md5" if now == size else f"got {now} bytes, not {size}"
+            if now:
                 os.remove(part)
-                before = 0
-            status = 0
-            if before < size:
-                if time.time() >= deadline:
-                    print(f"out of time: {path} has {before} of {size} bytes", flush=True)
-                    return False
-                print(f"{source}: from byte {before} of {size}", flush=True)
-                status = curl(source, part, deadline - time.time())
-            now = size_of(part)
-            if now == size:
-                if not md5 or md5_of(part) == md5:
-                    os.replace(part, path)
-                    return True
-                print(f"{path}: wrong md5, starting over", flush=True)
-                os.remove(part)
-            elif status in (0, 33):
-                # the whole file, but not of the size given; or a server
-                # that cannot continue a download
-                print(f"{path}: got {now} bytes, not {size}, starting over", flush=True)
-                if now:
-                    os.remove(part)
-            elif now > before:
-                failures = 0
-                break  # it was cut off: continue at once
+            wrong += 1
+            if wrong >= WRONG:
+                print(f"giving up: {url}: {problem}, {wrong} times. Are the size and "
+                      f"md5 in the sample table right?", flush=True)
+                return False
+            print(f"{path}: {problem}, starting over", flush=True)
+            pause(wrong)
+            failures, progress = 0, time.time()
+        elif now > before:  # it was cut off: continue at once
+            failures, progress = 0, time.time()
         else:
             failures += 1
-            if failures < ATTEMPTS:
-                time.sleep(max(0, min(wait * 2 ** (failures - 1), deadline - time.time())))
-    print(f"giving up: {url}", flush=True)
-    return False
+            if status == 33 and failures >= ATTEMPTS:
+                print(f"{path}: the server cannot continue a download, starting over",
+                      flush=True)
+                os.remove(part)
+                failures = 0
+                continue
+            missing = 400 <= code < 500 and code not in (408, 429)
+            if (missing and failures >= ATTEMPTS) or time.time() - progress >= PATIENCE:
+                print(f"giving up: {url}: nothing in {failures} attempts "
+                      f"(HTTP status {code}, curl {status})", flush=True)
+                return False
+            pause(failures)
 
 
 def main(argv=None):

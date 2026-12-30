@@ -18,7 +18,8 @@ that gwf knows every target and output when the workflow is defined:
   it, drops contigs shorter than `min_contig_length` and indexes it (bwa,
   samtools, GATK dictionary); `regions` drafts a regions table from it.
 - per analysis (a cohort of samples on one reference) and sample: `download`
-  gets the FASTQs given as URLs, `max_downloads` samples at a time; `extract`
+  gets the FASTQs given as URLs, `max_downloads` samples at a time (all there
+  is with `download_only`); `extract`
   makes FASTQs from reads given as BAMs, `max_bam_samples` samples at a
   time from there to the finished `bam`; `reads`
   concatenates runs, makes an unmapped BAM
@@ -228,7 +229,7 @@ SCHEMA = {
             "type": "array", "minItems": 1,
             "items": {
                 "type": "object",
-                "required": ["name", "reference", "samples"],
+                "required": ["name", "samples"],
                 "additionalProperties": False,
                 "properties": {
                     "name": {
@@ -237,9 +238,11 @@ SCHEMA = {
                                        "and output folders; its samples are "
                                        "genotyped jointly",
                     },
-                    "reference": {"type": "string",
+                    "reference": {"type": ["string", "null"], "default": None,
                                   "description": "name of the reference in "
-                                                 "`references` to map to"},
+                                                 "`references` to map to: "
+                                                 "required, except with "
+                                                 "`download_only`"},
                     "samples": {"type": "string",
                                 "description": "the sample table (TSV; see "
                                                "scripts/samples.py)"},
@@ -251,6 +254,13 @@ SCHEMA = {
                                        "every sample has a sex), the analysis "
                                        "stops after mapping, coverage and the "
                                        "sex check, using the draft table",
+                    },
+                    "download_only": {
+                        "type": "boolean", "default": False,
+                        "description": "only download the FASTQs given as URLs: "
+                                       "no mapping, and the files are kept, for "
+                                       "the sample tables of other analyses or "
+                                       "for this one without this setting",
                     },
                     **{k: {kk: vv for kk, vv in v.items() if kk != "default"}
                        for k, v in _SETTINGS.items()},
@@ -833,7 +843,12 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
     for analysis in m.config["analyses"]:
         name = analysis["name"]
         samples_path = _root_path(m, analysis["samples"])
-        regions = _root_path(m, analysis["regions"]) if analysis["regions"] else None
+        only_download = analysis["download_only"]
+        if not only_download and analysis["reference"] not in references:
+            raise gm.ConfigError(f"{prefix}: analysis {name}: no reference "
+                                 f"{analysis['reference']!r} in references")
+        regions = (_root_path(m, analysis["regions"])
+                   if analysis["regions"] and not only_download else None)
         try:
             samples = m.table(samples_path, read=sample_table.read, analysis=name)
             rows = (m.table(regions, read=regions_table.read, analysis=name)
@@ -856,7 +871,7 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
                                             for r in ("R1", "R2"))
                     from_bams.append((_root_path(m, run["bam"]), run["bam_md5"],
                                       run["r1"], run["r2"]))
-            if from_bams:
+            if from_bams and not only_download:
                 extractions[name, sname] = from_bams
             files = [(run[r], m.path(name, "samples", sname, "fastq",
                                      f"run{i}_{r.upper()}.fastq.gz"),
@@ -879,9 +894,12 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
             continue
         samples_path, samples, regions, rows = cohorts[name]
         settings = {k: analysis.get(k, module_settings[k]) for k in _SETTINGS}
-        if analysis["reference"] not in references:
-            raise gm.ConfigError(f"{prefix}: analysis {name}: no reference "
-                                 f"{analysis['reference']!r} in references")
+        for (cohort, sname), files in downloads.items():
+            if cohort == name:
+                add("download", [name, sname],
+                    download(m, files, waits[name, sname], resources("download", analysis)))
+        if analysis["download_only"]:
+            continue
         ref, draft = references[analysis["reference"]]
         if rows is not None:
             bad = [b for b in regions_table.batches(rows) if not re.match(_NAME, b)]
@@ -898,10 +916,6 @@ def build(gwf, config, *, prefix=DEFAULT_PREFIX, output_dir=DEFAULT_OUTPUT_DIR,
             gb = settings["gigabytes_per_shard"]
             n_shards = max(1, math.ceil(sample["bytes"] / (gb * 1e9))) if gb else 1
             fetched = {url: path for url, path, _, _ in downloads.get((name, sname), [])}
-            if fetched:
-                add("download", [name, sname],
-                    download(m, downloads[name, sname], waits[name, sname],
-                             resources("download", analysis)))
             extracted = []
             if (name, sname) in extractions:
                 extracted = add("extract", [name, sname],

@@ -303,6 +303,30 @@ def test_downloads_are_capped(tmp_path):
     assert set(waits().values()) == {""}
 
 
+def test_download_only(tmp_path):
+    section = url_section(tmp_path, 3, max_downloads=2)
+    del section["analyses"][0]["reference"]
+    with pytest.raises(gm.ConfigError, match="no reference None"):
+        build(tmp_path, section)
+    section["analyses"][0].update(download_only=True, regions="not/made.tsv")
+    with _nowarn():
+        _, targets = build(tmp_path, section)
+    assert len(targets["download"]) == 3
+    assert set(targets) == {"reference", "regions", "download"}  # of the reference
+    # another analysis can use the files: gwf knows where they come from, and
+    # they are not emptied, not being that analysis's own
+    fastqs = targets["download"][0].outputs["fastqs"]
+    for f in fastqs:
+        (tmp_path / f).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / f).write_bytes(b"x")
+    table = write_table(tmp_path / "t.tsv", [["S0", "F", *fastqs]])
+    section["analyses"].append({"name": "y", "reference": "sim", "samples": table})
+    _, targets = build(tmp_path, section)
+    reads, = targets["reads"]
+    assert list(reads.inputs.values()) == fastqs and ": > " not in reads.spec
+    assert len(targets["download"]) == 3 and "after" not in targets["download"][0].inputs
+
+
 def test_local_reads_have_no_download_step(tmp_path):
     _, targets = build(tmp_path)
     assert "download" not in targets
@@ -318,12 +342,19 @@ def test_walltime_in_seconds(walltime, seconds):
 
 @pytest.fixture
 def flaky(monkeypatch):
-    """A server that cuts every answer off after `limit` bytes."""
+    """
+    A server that cuts every answer off after `limit` bytes, and answers the
+    first `busy` requests with 503.
+    """
     class Handler(http.server.BaseHTTPRequestHandler):
-        files, limit, starts, ranges = {}, 400, [], True
+        files, limit, starts, ranges, busy = {}, 400, [], True, 0
 
         def do_GET(self):
             data = self.files.get(self.path)
+            if self.busy:
+                type(self).busy -= 1
+                self.send_error(503)
+                return
             if data is None:
                 self.send_error(404)
                 return
@@ -375,6 +406,7 @@ def test_bad_downloads_are_not_kept(tmp_path, flaky):
     data = flaky.files["/f"] = b"x" * 300
     out = tmp_path / "f"
     assert not fetch(flaky, out, data, md5="0" * 32) and not list(tmp_path.iterdir())
+    assert flaky.starts == [0, 0, 0]  # three times wrong is enough
     assert not fetch(flaky, out, data + b"y") and not out.exists()  # wrong size
     # a partial file of something else is thrown away
     (tmp_path / "f.part").write_bytes(b"z" * 100)
@@ -399,10 +431,25 @@ def test_server_without_ranges(tmp_path, flaky):
     assert fetch(flaky, tmp_path / "f", data) and (tmp_path / "f").read_bytes() == data
 
 
-def test_ena_has_fallbacks_only_with_md5():
-    url = "https://ftp.sra.ebi.ac.uk/vol1/x.gz"
-    assert [u.split(":")[0] for u in DOWNLOAD.sources(url, "a")] == ["https", "http", "ftp"]
-    assert DOWNLOAD.sources(url, None) == [url]
+def test_downloads_wait_for_a_busy_server(tmp_path, flaky, monkeypatch, capsys):
+    data = flaky.files["/f"] = b"x" * 300
+    out, part = tmp_path / "f", tmp_path / "f.part"
+    part.write_bytes(b"x" * 100)
+    flaky.busy = 5  # more than ATTEMPTS
+    assert fetch(flaky, out, data) and flaky.starts == [100]
+    # not for ever; what there is stays for the next job
+    out.unlink()
+    part.write_bytes(b"x" * 100)
+    monkeypatch.setattr(DOWNLOAD, "PATIENCE", 0)
+    flaky.busy = 5
+    assert not fetch(flaky, out, data)
+    assert flaky.busy == 4 and part.stat().st_size == 100
+    assert "HTTP status 503" in capsys.readouterr().out
+
+
+def test_missing_files_are_given_up_soon(tmp_path, flaky, capsys):
+    assert not fetch(flaky, tmp_path / "f", b"x")
+    assert "nothing in 2 attempts (HTTP status 404" in capsys.readouterr().out
 
 
 def test_reference_url_is_downloaded_and_checked(tmp_path):
