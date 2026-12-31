@@ -223,9 +223,12 @@ Nothing is mapped, and the FASTQs stay in
 until you delete them. Samples given as BAMs or local files have nothing to
 download and are left out. Use the FASTQs in one of two ways:
 
-- Once they are there, give their paths as `r1` and `r2` in the sample tables
-  of other analyses. Those never empty them, as they are not their own. Keep
-  the analysis with `download_only` in the configuration.
+- When `gwf status` shows every `download` completed, take the analysis out of
+  the configuration (the files stay), and give their paths as `r1` and `r2`
+  in the sample tables of other analyses. Those never empty them, as they are
+  not their own. If the analysis stayed in, a new version of the module that
+  changes the download step would run the downloads again, and then all that
+  was made from them.
 - Or add a `reference` to the same analysis and remove `download_only`: it
   goes on from there, and empties the FASTQs as usual.
 
