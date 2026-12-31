@@ -30,7 +30,7 @@ jobs:
         with:
           locked: true
           cache: true
-          environments: docs
+          environments: default docs  # default draws the workflow's graph
 
       - name: Render the docs
         run: pixi run -e docs docs

@@ -32,6 +32,7 @@ format = { cmd = "ruff format", description = "Format the Python code" }
 commit = { cmd = "bash tools/git-commit.sh", description = "Commit the staged changes with a message written by Claude (needs ANTHROPIC_API_KEY)" }
 install-envs = { cmd = "python _gwfmodule.py install-envs", description = "Install the tool environments of the modules in analyses.yml" }
 smoke = { cmd = "bash tools/smoke-run.sh 2400", env = { GWF_ALLOW_DIRTY = "1" }, description = "Run the example workflow with the local backend (about 20 minutes: 53 targets, each starting Java)" }
+graph = { cmd = "python tools/gwf2dot.py --output docs/_workflow.qmd", description = "Draw the workflow in analyses.yml as a graph, for the docs" }
 release-check = { cmd = "bash tools/release-check.sh", description = "Before a release: clean tree, current pixi.lock, unit tests and the example workflow, in a fresh clone" }
 release = { cmd = "bash tools/release.sh", description = "Release a version: checks, then commits it in pixi.toml; pushing main makes CI tag and release it (pixi run release minor; see tools/release.sh --help)" }
 
@@ -55,7 +56,7 @@ python = "3.12.*"  # for scripts/, as in the paper's environment
 quarto = ">=1.7,<2"
 
 [feature.docs.tasks]
-docs = { cmd = "quarto render docs", description = "Render the documentation site" }
+docs = { cmd = "quarto render docs", depends-on = [{ task = "graph", environment = "default" }], description = "Render the documentation site" }
 
 [environments]
 tool = { features = ["tool"], no-default-feature = true }

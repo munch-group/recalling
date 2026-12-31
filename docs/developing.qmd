@@ -111,6 +111,18 @@ To write one, run the workflow once (`pixi run smoke`), open the notebook with
 the environment in `notebooks/.pixi/envs/default` as kernel, and point
 `PARAMS` at the analysis to try it on.
 
+## The documentation
+
+`docs/` is a Quarto book with the same parts in every module: the front page
+with the workflow's graph, the user guide, integration and repository. Add the
+module's own pages under the part where they belong, in `docs/_quarto.yml`.
+
+`pixi run docs` first draws the graph (`pixi run graph`, which writes
+`docs/_workflow.qmd`), so it always shows the example in `analyses.yml`. Steps that
+the example does not use are not in it: say so on the front page if there are
+any. For a graph with a box for every target:
+`pixi run python tools/gwf2dot.py --targets`.
+
 ## Checks
 
 ```{.bash filename="Terminal"}

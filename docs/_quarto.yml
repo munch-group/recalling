@@ -1,29 +1,40 @@
+# The documentation: a Quarto book with the same parts in every munch-group
+# module. Add the module's own pages where they belong.
 project:
-  type: website
+  type: book
   output-dir: _build
 
-website:
+book:
   title: "recalling"
-  page-navigation: true
-  navbar:
-    right:
-      - icon: github
-        href: https://github.com/munch-group/recalling/
+  author: "Kasper Munch"
+  repo-url: "https://github.com/munch-group/recalling"
+  repo-subdir: docs
+  repo-actions: [edit, issue, source]
   sidebar:
-    - style: floating
-      contents:
-        - index.qmd
+    collapse-level: 1
+    search: true
+  chapters:
+    - index.qmd
+    - part: "User guide"
+      chapters:
         - configuration.qmd
         - outputs.qmd
+    - part: "Integration"
+      chapters:
         - submodule.qmd
         - project-samples.qmd
         - reproducibility.qmd
+    - part: "Repository"
+      chapters:
         - developing.qmd
 
 format:
   html:
     theme:
-      light: cosmo
-      dark: darkly
-    respect-user-color-scheme: true
-    toc: true
+      - default
+      - custom.scss
+    toc-depth: 2
+    number-sections: false
+    reference-location: margin
+
+lightbox: true

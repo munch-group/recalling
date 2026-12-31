@@ -1173,3 +1173,65 @@ def test_project_notebooks_wait_with_their_inputs(tables, tmp_path):
     with pytest.warns(UserWarning, match="nb02_b .and the later ones. waits"):
         gwf, _ = gm.workflow_from_yaml(tmp_path / "analyses.yml")
     assert [n for n in gwf.targets if n.startswith("notebooks_")] == ["notebooks_nb01_a"]
+
+
+# -- tools/gwf2dot.py ------------------------------------------------------
+
+def _arrows(text):
+    return {tuple(line.strip(" ;").replace('"', "").split(" -> "))
+            for line in text.splitlines() if " -> " in line}
+
+
+def _drawn(needs, modules, **kwargs):
+    class Target:
+        spec = ""
+
+        def __init__(self, name):
+            self.name = name
+    modules = {m: {s: [Target(n) for n in names] for s, names in steps.items()}
+               for m, steps in modules.items()}
+    return _load(ROOT / "tools/gwf2dot.py", "_test_gwf2dot").dot(needs, modules, **kwargs)
+
+
+def test_graph_of_steps():
+    needs = {"a1": set(), "a2": set(), "b1": {"a1"}, "b2": {"a2"}, "c": {"a1", "b1", "b2"},
+             "notebooks_nb01_x": {"c"}}
+    modules = {"one": {"a": ["a1", "a2"], "b": ["b1", "b2"]}, "two": {"c": ["c"]}}
+    text = _drawn(needs, modules)
+    assert '"one/a" [label="a (2)"];' in text and '"two/c" [label="c"];' in text
+    assert 'subgraph "cluster_one"' in text and 'subgraph "cluster_notebooks"' in text
+    # a -> c is left out: a -> b -> c says the same
+    assert _arrows(text) == {("one/a", "one/b"), ("one/b", "two/c"),
+                             ("two/c", "notebooks/nb01_x")}
+    each = _drawn(needs, modules, per_target=True)
+    assert ("one/a1", "one/b1") in _arrows(each) and ("one/a1", "two/c") not in _arrows(each)
+
+
+def test_graph_of_steps_that_take_turns():
+    needs = {"in": set(), "x1": {"in"}, "y1": {"x1", "in"}, "x2": {"y1", "in"},
+             "y2": {"x2", "in"}, "end": {"y2"}}
+    text = _drawn(needs, {"m": {"in": ["in"], "x": ["x1", "x2"], "y": ["y1", "y2"],
+                                "end": ["end"]}})
+    assert "subgraph" not in text  # one module needs no frame
+    assert _arrows(text) == {("m/in", "m/x"), ("m/x", "m/y"), ("m/y", "m/x"), ("m/y", "m/end")}
+
+
+def test_graph_of_nothing_and_of_a_long_chain():
+    assert "no analyses yet" in _drawn({}, {})
+    chain = {str(i): {str(i - 1)} if i else set() for i in range(5000)}
+    assert _arrows(_drawn(chain, {"m": {"s": list(chain)}})) == set()
+
+
+def test_graph_figure_is_as_high_as_its_levels():
+    draw = _load(ROOT / "tools/gwf2dot.py", "_test_gwf2dot")
+
+    def height(needs):
+        page = draw.figure(_drawn(needs, {"m": {n: [n] for n in needs}}))
+        assert page.startswith("```{dot}\n") and page.endswith("}\n```\n")
+        return float(page.split("fig-height: ")[1].split("\n")[0])
+    chain = {"a": set(), "b": {"a"}, "c": {"b"}}
+    assert height({}) == height({"a": set()}) == 0.5
+    assert height(chain) == height({**chain, "d": {"a"}}) == 2.2
+    rounds = {"x1": set(), "y1": {"x1"}, "x2": {"y1"}, "y2": {"x2"}}
+    text = _drawn(rounds, {"m": {"x": ["x1", "x2"], "y": ["y1", "y2"]}})
+    assert "fig-height: 1.35" in draw.figure(text)  # two levels, although in a circle

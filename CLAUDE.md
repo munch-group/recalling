@@ -26,7 +26,8 @@ gwf project that lists it in its own `analyses.yml`.
   settings, status), read to build the module catalogue. Keep it current
   when SCHEMA or the outputs change.
 - `docs/`: Quarto site. Keep `configuration.qmd` and `outputs.qmd` in step
-  with `SCHEMA` and the targets.
+  with `SCHEMA` and the targets. A book with the same parts in every module;
+  `pixi run docs` draws the front page's graph from the example (tools/gwf2dot.py).
 
 ## This module
 

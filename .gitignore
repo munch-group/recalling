@@ -19,6 +19,8 @@ __pycache__/
 /.quarto/
 docs/.quarto/
 docs/_build/
+# made by `pixi run graph`, which `pixi run docs` runs
+docs/_workflow.qmd
 _freeze/
 **/*.quarto_ipynb
 
