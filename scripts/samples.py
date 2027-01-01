@@ -4,7 +4,7 @@ The sample table: which reads belong to which sample, and each sample's sex.
 A tab-separated file with a header line, one line per sequencing run (a
 pair of FASTQ files, or a BAM file to take the reads from):
 
-    sample  sex  r1  r2  r1_md5  r2_md5  r1_bytes  r2_bytes  bam  bam_md5
+    sample  sex  r1  r2  r1_md5  r2_md5  r1_bytes  r2_bytes  bam  bam_md5  bam_bytes
 
 Only `sample`, and `r1` and `r2` or `bam`, are needed.
 
@@ -22,7 +22,8 @@ Only `sample`, and `r1` and `r2` or `bam`, are needed.
   choose the number of mapping shards. Required for URLs.
 - `bam`: a BAM file of paired reads, instead of `r1` and `r2` (empty then): a
   path. The `extract` target makes FASTQ files from it. `bam_md5` (optional)
-  is its md5.
+  is its md5, and `bam_bytes` (optional) its size, used like `r1_bytes`. With
+  it, the workflow can be defined where the BAM is not, as in CI.
 
 recalling_workflow.py imports this file when the workflow is defined.
 Standard library only. As a program it makes a sample table from other
@@ -52,7 +53,7 @@ import sys
 
 COLUMNS = ["sample", "sex", "r1", "r2", "r1_md5", "r2_md5", "r1_bytes", "r2_bytes"]
 #: Columns for reads in BAM files, which the converters below do not write.
-BAM_COLUMNS = ["bam", "bam_md5"]
+BAM_COLUMNS = ["bam", "bam_md5", "bam_bytes"]
 URL = re.compile(r"^(https?|ftp)://")
 NAME = re.compile(r"^[A-Za-z0-9_.-]+$")
 MD5 = re.compile(r"^[0-9a-f]{32}$")
@@ -64,6 +65,15 @@ class SamplesError(ValueError):
 
 def is_url(value):
     return bool(URL.match(value))
+
+
+def _bytes(row, column, where):
+    """The file size in a column of a line of the table, None if not given."""
+    size = row.get(column) or None
+    try:
+        return int(size) if size is not None else None
+    except ValueError:
+        raise SamplesError(f"{where}: {column} is not a number") from None
 
 
 def read(path):
@@ -107,6 +117,7 @@ def read(path):
             run["bam_md5"] = row.get("bam_md5") or None
             if run["bam_md5"] is not None and not MD5.match(run["bam_md5"]):
                 raise SamplesError(f"{where}: bam_md5 is not an md5 sum")
+            run["bam_bytes"] = _bytes(row, "bam_bytes", where)
             for r in ("r1", "r2"):
                 if run["bam"]:
                     run[f"{r}_md5"] = run[f"{r}_bytes"] = None
@@ -120,11 +131,7 @@ def read(path):
                 if md5 is not None and not MD5.match(md5):
                     raise SamplesError(f"{where}: {r}_md5 is not an md5 sum")
                 run[f"{r}_md5"] = md5
-                size = row.get(f"{r}_bytes") or None
-                try:
-                    run[f"{r}_bytes"] = int(size) if size is not None else None
-                except ValueError:
-                    raise SamplesError(f"{where}: {r}_bytes is not a number") from None
+                run[f"{r}_bytes"] = _bytes(row, f"{r}_bytes", where)
             entry = samples.setdefault(name, {"sex": sex, "runs": []})
             if entry["sex"] != sex:
                 raise SamplesError(f"{where}: sample {name} has different sexes "
@@ -137,13 +144,14 @@ def read(path):
 
 def total_bytes(sample):
     """
-    Total size of a sample's FASTQ files: given, or of the local files. A BAM
+    Total size of a sample's read files: given, or of the local files. A BAM
     file counts as is: it is about as large as its reads as gzipped FASTQ.
     """
     total = 0
     for run in sample["runs"]:
         if run["bam"]:
-            total += os.path.getsize(run["bam"])
+            size = run["bam_bytes"]
+            total += os.path.getsize(run["bam"]) if size is None else size
             continue
         for r in ("r1", "r2"):
             size = run[f"{r}_bytes"]

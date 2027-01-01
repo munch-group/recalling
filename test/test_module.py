@@ -663,6 +663,34 @@ def test_bam_lines_of_the_sample_table(tmp_path):
         SAMPLES.read(t)
 
 
+def test_bam_bytes_stand_in_for_a_bam_that_is_elsewhere(tmp_path):
+    def table(size, columns=("sample", "sex", "bam", "bam_bytes")):
+        return write_table(tmp_path / "s.tsv", [["A", "F", "a.bam", size]], list(columns))
+
+    def targets():
+        section = example_section()
+        section["analyses"] = [{"name": "x", "reference": "sim", "samples": str(tmp_path / "s.tsv"),
+                                "gigabytes_per_shard": 1}]
+        return build(tmp_path, section)[1]
+
+    table("2500000000")  # as in CI: there is no a.bam
+    given = targets()
+    assert len(given["map"]) == 3
+    table("")
+    with pytest.raises(gm.ConfigError, match="sample A: .*No such file"):
+        targets()
+    table("big")
+    with pytest.raises(SAMPLES.SamplesError, match="bam_bytes is not a number"):
+        SAMPLES.read(tmp_path / "s.tsv")
+    with open(tmp_path / "a.bam", "wb") as f:
+        f.truncate(2_500_000_000)  # a sparse file
+    table("")
+    looked_up = targets()
+    # only the sex step has the table's checksum in its spec
+    assert ({t.name: t.spec for step in given for t in given[step] if step != "sex"}
+            == {t.name: t.spec for step in looked_up for t in looked_up[step] if step != "sex"})
+
+
 TOOLS = ROOT / ".pixi/envs/tool/bin"
 
 

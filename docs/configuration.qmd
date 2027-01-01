@@ -95,6 +95,7 @@ to take the reads from):
 | `r1_bytes`, `r2_bytes` | file sizes, for the number of shards; required for URLs |
 | `bam` | the path of a BAM, instead of `r1` and `r2`: see [Reads from BAMs](#reads-from-bams) |
 | `bam_md5` | optional md5 sum, checked |
+| `bam_bytes` | optional size of the BAM, for the number of shards |
 
 `scripts/samples.py` makes one from the panel's supplementary table 2
 (`from-panel`, with `--column BAM_FOLDER --value <species folder>` to pick a
@@ -180,6 +181,9 @@ lines.
       to samples that were finished before and are made again.
     - Naming one target to gwf also runs the samples it waits for. To try
       one sample first, give a sample table with only that one.
+- **Give `bam_bytes` if the workflow is also defined where the BAMs are not**,
+  such as in a project's tests on GitHub. Otherwise the size is looked up, and a
+  BAM that is not there is an error. `stat -c %s B.bam` prints it.
 - CRAMs are not supported.
 
 ### Downloads
