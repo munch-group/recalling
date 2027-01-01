@@ -199,8 +199,9 @@ download jobs wait in the queue without using resources.
   on it.
 - When the server does not answer or is busy (ENA's often answers 503), the
   job tries again, at most 10 minutes apart, and gives up after 6 hours
-  without getting anything. A file that the server does not have is given up
-  after a quarter of an hour.
+  without getting anything. A file that the server refuses or does not have
+  (403, 404) six times in a row is given up after a quarter of an hour; `gwf
+  run` tries it again.
 - `reads` empties the FASTQs once it has used them, unless
   `keep_intermediate` is true. To try one sample first, give a sample table
   with only that one: naming one target to gwf also runs the downloads it

@@ -344,16 +344,28 @@ def test_walltime_in_seconds(walltime, seconds):
 def flaky(monkeypatch):
     """
     A server that cuts every answer off after `limit` bytes, and answers the
-    first `busy` requests with 503.
+    first `busy` requests with 503, or the first ones with `answers`: a status,
+    or a text sent as if it were the file.
     """
     class Handler(http.server.BaseHTTPRequestHandler):
         files, limit, starts, ranges, busy = {}, 400, [], True, 0
+        answers = []
 
         def do_GET(self):
             data = self.files.get(self.path)
             if self.busy:
                 type(self).busy -= 1
                 self.send_error(503)
+                return
+            answer = self.answers.pop(0) if self.answers else None
+            if isinstance(answer, int):
+                self.send_error(answer)
+                return
+            if answer:
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
                 return
             if data is None:
                 self.send_error(404)
@@ -450,6 +462,41 @@ def test_downloads_wait_for_a_busy_server(tmp_path, flaky, monkeypatch, capsys):
 def test_missing_files_are_given_up_soon(tmp_path, flaky, capsys):
     assert not fetch(flaky, tmp_path / "f", b"x")
     assert "nothing in 2 attempts (HTTP status 404" in capsys.readouterr().out
+
+
+def test_a_refusal_among_busy_answers_is_not_final(tmp_path, flaky, capsys):
+    data = flaky.files["/f"] = b"x" * 300
+    out, part = tmp_path / "f", tmp_path / "f.part"
+    part.write_bytes(b"x" * 100)
+    flaky.answers[:] = [503, 503, 503, 403, 503, 403, 503]
+    assert fetch(flaky, out, data) and flaky.starts == [100]
+    out.unlink()
+    flaky.answers[:] = [503, 403, 403, 403]  # two in a row (ATTEMPTS) are
+    assert not fetch(flaky, out, data)
+    assert flaky.answers == [403] and "HTTP status 403" in capsys.readouterr().out
+
+
+def test_what_there_is_survives_a_busy_server(tmp_path, flaky, capsys):
+    data = flaky.files["/f"] = b"x" * 300
+    (tmp_path / "f.part").write_bytes(b"x" * 100)
+    # a page sent as a success: curl cannot continue the file with it
+    flaky.answers[:] = [503, 503, b"busy", 503, b"busy"]
+    assert fetch(flaky, tmp_path / "f", data) and flaky.starts == [100]
+    assert "starting over" not in capsys.readouterr().out
+
+
+def test_messages_are_not_taken_for_the_file(tmp_path, flaky, monkeypatch, capsys):
+    monkeypatch.setattr(DOWNLOAD, "SHORT", 50)
+    data = flaky.files["/f"] = b"x" * 300
+    flaky.answers[:] = [b"try later"] * 5  # more than WRONG and ATTEMPTS
+    assert fetch(flaky, tmp_path / "f", data) and (tmp_path / "f").read_bytes() == data
+    assert capsys.readouterr().out.count("got a message, not the file: b'try later'") == 5
+    # not for ever
+    (tmp_path / "f").unlink()
+    monkeypatch.setattr(DOWNLOAD, "PATIENCE", 0)
+    flaky.answers[:] = [b"try later"] * 5
+    assert not fetch(flaky, tmp_path / "f", data) and not list(tmp_path.iterdir())
+    assert len(flaky.answers) == 4
 
 
 def test_reference_url_is_downloaded_and_checked(tmp_path):

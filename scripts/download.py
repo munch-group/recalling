@@ -29,7 +29,12 @@ LONGEST_WAIT = 600
 PATIENCE = 6 * 3600
 #: Attempts in a row before a file is given up that the server says is not
 #: there (4xx), or started over because the server cannot continue a download.
+#: Other answers in between start the count again: a busy server (503) now and
+#: then says 403 as well.
 ATTEMPTS = 6
+#: A reply of at most this many bytes, for a larger file, is a message and not
+#: the file, whatever its status: ENA's server sent 797 bytes as a success.
+SHORT = 100_000
 #: Times a file may turn out wrong when it is complete before it is given up.
 WRONG = 3
 
@@ -65,6 +70,7 @@ def fetch(url, path, size, md5, deadline, wait):
         return True
     part = f"{path}.part"
     failures = wrong = 0  # attempts in a row that got nothing; complete but wrong
+    refused = no_resume = 0  # attempts in a row with that answer
     progress = time.time()
 
     def pause(times):
@@ -84,8 +90,14 @@ def fetch(url, path, size, md5, deadline, wait):
             print(f"{url}: from byte {before} of {size}", flush=True)
             status, code = curl(url, part, deadline - time.time())
         now = size_of(part)
+        short = before == 0 < now <= SHORT < size
+        if short:
+            with open(part, "rb") as f:
+                print(f"{url}: got a message, not the file: {f.read(200)!r}", flush=True)
+            os.remove(part)
+            now = 0
 
-        if now == size or status == 0:  # complete
+        if not short and (now == size or status == 0):  # complete
             if now == size and (not md5 or md5_of(part) == md5):
                 os.replace(part, path)
                 return True
@@ -99,19 +111,23 @@ def fetch(url, path, size, md5, deadline, wait):
                 return False
             print(f"{path}: {problem}, starting over", flush=True)
             pause(wrong)
-            failures, progress = 0, time.time()
+            failures = refused = no_resume = 0
+            progress = time.time()
         elif now > before:  # it was cut off: continue at once
-            failures, progress = 0, time.time()
+            failures = refused = no_resume = 0
+            progress = time.time()
         else:
             failures += 1
-            if status == 33 and failures >= ATTEMPTS:
+            no_resume = no_resume + 1 if status == 33 else 0
+            missing = 400 <= code < 500 and code not in (408, 429)
+            refused = refused + 1 if missing else 0
+            if no_resume >= ATTEMPTS:
                 print(f"{path}: the server cannot continue a download, starting over",
                       flush=True)
                 os.remove(part)
-                failures = 0
+                failures = no_resume = 0
                 continue
-            missing = 400 <= code < 500 and code not in (408, 429)
-            if (missing and failures >= ATTEMPTS) or time.time() - progress >= PATIENCE:
+            if refused >= ATTEMPTS or time.time() - progress >= PATIENCE:
                 print(f"giving up: {url}: nothing in {failures} attempts "
                       f"(HTTP status {code}, curl {status})", flush=True)
                 return False
